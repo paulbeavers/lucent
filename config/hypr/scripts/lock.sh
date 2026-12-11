@@ -35,7 +35,7 @@ flock -n 9
 [[ $? -eq 1 ]] && exit 0
 
 cmd=(hyprlock)
-if [[ "$(systemd-detect-virt 2>/dev/null)" == vmware ]]; then
+if [[ "$(systemd-detect-virt --vm 2>/dev/null)" == vmware ]]; then
     export LIBGL_ALWAYS_SOFTWARE=1
     copy="${XDG_RUNTIME_DIR:-/tmp}/hyprlock-vmware.conf"
     if sed 's/^general {$/general {\n    screencopy_mode = 1/' "$CONF" > "$copy"; then

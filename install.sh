@@ -333,8 +333,15 @@ ok "$DISTRO_NAME ($ARCH), running as ${FOR_USER:-$(id -un)}"
 # drives the displays. A display-only card is not a GPU and is skipped, or a
 # Mac would be written up as an unknown device and put on software rendering.
 # What kind of VM this is, if any, as systemd-detect-virt says. Read once here;
-# gpu.lua and the primary modifier both act on it.
-VIRT="$(systemd-detect-virt 2>/dev/null || true)"
+# gpu.lua, the primary modifier and the SDDM greeter all act on it.
+#
+# --vm, because a container is not what any of them asks about, and because
+# without it a chroot answers for the machine: systemd reports a chroot as
+# container-other, ahead of the VM it runs in. starch runs this script in an
+# arch-chroot, and every starch install in a VM came out as "not a VM" — no
+# VMware rendering fix, no Mac pointer fix, SUPER leading. Found on Fusion on
+# Apple silicon, 2026-12-11, where it left the bar, dock and settings dead.
+VIRT="$(systemd-detect-virt --vm 2>/dev/null || true)"
 
 # A VM on a Mac: Parallels, UTM (qemu under Hypervisor.framework, or apple for
 # Apple's Virtualization framework) and VMware Fusion. The host keeps Command and
@@ -1992,17 +1999,27 @@ MOZEOF
         write_greeter
         # start-hyprland is the wrapper the Hyprland session itself uses. The
         # uwsm session is chosen by the theme, which is why none is named here.
+        #
+        # VMware's SVGA graphics: the greeter is a Qt Quick client, and dies on
+        # its first frame there for the reason gpu.lua sets QT_QUICK_BACKEND
+        # (see "VMware's SVGA graphics" in it) — "The Wayland connection
+        # experienced a fatal error: Invalid argument", then a black screen.
+        # gpu.lua's env does not reach it: SDDM starts the greeter itself, not
+        # Hyprland. GreeterEnvironment is SDDM's own way in.
+        SDDM_GREETER_ENV=""
+        [[ $VIRT == vmware ]] && SDDM_GREETER_ENV="GreeterEnvironment=QT_QUICK_BACKEND=software"
         if [[ $DRY_RUN -eq 1 ]]; then
             info "[dry-run] would write /etc/sddm.conf.d/10-lucent.conf"
         else
             $SUDO install -d -m 755 /etc/sddm.conf.d
-            $SUDO tee /etc/sddm.conf.d/10-lucent.conf >/dev/null <<'EOF'
+            $SUDO tee /etc/sddm.conf.d/10-lucent.conf >/dev/null <<EOF
 # Managed by lucent/install.sh
 #
 # The greeter is drawn by Hyprland, under /etc/lucent/greeter.lua, with the
 # theme in /usr/share/sddm/themes/lucent.
 [General]
 DisplayServer=wayland
+${SDDM_GREETER_ENV}
 
 [Wayland]
 CompositorCommand=start-hyprland -- --config /etc/lucent/greeter.lua
