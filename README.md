@@ -474,12 +474,19 @@ keymap keeps one shape.
   edge, giving windows its space; in panel style the whole panel hides.
   `dock.sh --scope workspace` and `dock.sh --autohide on` from a terminal;
   `~/.config/lucent/dock-scope` and `dock-autohide` record them.
-- **Panel or dock.** lucent-config's Dock page picks whether the dock shows
-  at login and its style. *Panel*, the default, is one strip across the
-  bottom: workspaces on the left with the dock right after them, the tray, status
-  and date and time on the right, and the top bar goes away. Every module is
-  the same one the top bar has. `dock.sh --mode panel` or `--mode dock`
-  switches from a terminal.
+- **Dock or panel.** lucent-config's Dock page picks whether the dock shows
+  at login and its style. *Dock*, the default, keeps the bar along the top
+  and floats the dock, centred, at the bottom. *Panel* is one strip across
+  the bottom instead: workspaces on the left with the dock right after them,
+  the tray, status and date and time on the right, and the top bar goes away.
+  Every module is the same one the top bar has. `dock.sh --mode panel` or
+  `--mode dock` switches from a terminal.
+- **Workspace overview.** `SUPER + O` shows every workspace as a tile with
+  a preview of its windows, over the dimmed desktop. The arrow keys or Tab
+  choose one, Enter or a click goes there, and a number key goes straight to
+  that workspace. It is part
+  of lucent-shell, built on Hyprland's IPC and screen capture, not a
+  Hyprland plugin, so a Hyprland update does not break it.
 - **Bottom or top.** The same page puts the dock, or the panel, at the
   bottom or the top of the screen. `dock.sh --position top` from a terminal;
   `~/.config/lucent/dock-position` records it.

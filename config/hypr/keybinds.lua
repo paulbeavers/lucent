@@ -205,6 +205,11 @@ for i = 1, 5 do
         "Window to workspace " .. i .. " (silent)")
 end
 
+-- Every workspace at once, with live previews: lucent-shell's overview
+-- (OverviewWindow.qml). Arrows or Tab to choose, Enter or a click to go.
+bind(mod .. " + O", hl.dsp.exec_cmd("qs -p ~/.config/lucent-shell ipc call overview toggle"),
+     "Workspace overview")
+
 -- Scroll through workspaces. "m" = monitor-relative, so it stays on screen.
 bind(mod .. " + Tab",          hl.dsp.focus({ workspace = "m+1" }), "Next workspace")
 bind(mod .. " + SHIFT + Tab",  hl.dsp.focus({ workspace = "m-1" }), "Previous workspace")

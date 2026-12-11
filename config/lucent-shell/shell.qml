@@ -12,6 +12,11 @@
 //
 //     qs -p ~/.config/lucent-shell ipc call dock hide|show
 //
+// The workspace overview (OverviewWindow) opens and closes over IPC too, which
+// mod + O sends (keybinds.lua):
+//
+//     qs -p ~/.config/lucent-shell ipc call overview toggle|open|close
+//
 // UseQApplication: the tray's menus are platform menus, which need it.
 
 import QtQuick
@@ -19,6 +24,10 @@ import Quickshell
 import Quickshell.Io
 
 ShellRoot {
+    id: root
+
+    property bool overviewOpen: false
+
     Variants {
         model: Settings.panelMode ? Quickshell.screens : []
         delegate: PanelBar {
@@ -41,6 +50,23 @@ ShellRoot {
             required property var modelData
             screen: modelData
         }
+    }
+
+    Variants {
+        model: Quickshell.screens
+        delegate: OverviewWindow {
+            required property var modelData
+            screen: modelData
+            open: root.overviewOpen
+            onCloseRequested: root.overviewOpen = false
+        }
+    }
+
+    IpcHandler {
+        target: "overview"
+        function toggle(): void { root.overviewOpen = !root.overviewOpen; }
+        function open(): void { root.overviewOpen = true; }
+        function close(): void { root.overviewOpen = false; }
     }
 
     IpcHandler {

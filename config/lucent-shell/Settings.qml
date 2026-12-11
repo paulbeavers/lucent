@@ -13,10 +13,10 @@ import Quickshell.Io
 Singleton {
     id: settings
 
-    // Panel unless the file says "dock"; bottom unless it says "top", so a
-    // missing or unreadable file means the default. lucent-config's Dock page
-    // tests `!= dock` the same way.
-    readonly property bool panelMode: modeFile.text().trim() !== "dock"
+    // Dock style unless the file says "panel"; bottom unless it says "top", so
+    // a missing or unreadable file means the default: the floating dock, with
+    // the bar along the top. lucent-config's Dock page reads it the same way.
+    readonly property bool panelMode: modeFile.text().trim() === "panel"
     readonly property string edge: positionFile.text().trim() === "top" ? "top" : "bottom"
 
     // Which apps the dock shows: every running one, or (dock-scope says

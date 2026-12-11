@@ -58,8 +58,8 @@ def _mode():
     try:
         value = paths.DOCK_MODE.read_text().strip()
     except OSError:
-        return "panel"   # the default, as the shell reads it: anything but "dock"
-    return "dock" if value == "dock" else "panel"
+        return "dock"   # the default, as the shell reads it: anything but "panel"
+    return "panel" if value == "panel" else "dock"
 
 
 def _shown_at_login():
@@ -107,10 +107,10 @@ def build(window):
     card.add(Row(
         "Style",
         dropdown([name for _, name in MODES], slugs.index(mode_now), on_change=on_mode),
-        "Panel, the default, is one strip along the edge chosen below, with "
-        "the dock, the workspaces, the date and time and the rest of the top "
-        "bar's items, and the top bar goes away. Dock keeps the bar at the "
-        "top and floats the dock, centred, at that edge.",
+        "Dock, the default, keeps the bar at the top and floats the dock, "
+        "centred, at the edge chosen below. Panel is one strip along that "
+        "edge, with the dock, the workspaces, the date and time and the rest "
+        "of the top bar's items, and the top bar goes away.",
     ))
 
     edges = [slug for slug, _ in POSITIONS]
