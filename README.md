@@ -435,11 +435,15 @@ keymap keeps one shape.
   is only applied where `RESOLUTION / SCALE` is a whole number, which Hyprland
   requires; on a display it does not divide (1366x768, 1600x900) the script
   falls back to scale 1 for that monitor and says so.
-- **The wallpaper is generated, not downloaded.** `wallpapers/` holds the
-  starch lattice at 3840x2160 and 5120x2160 and the `make-wallpaper.sh` that
-  produced them, from the same mark as the boot splash. `install.sh` copies
-  both into `~/Pictures/wallpapers` and picks by the panel's aspect — the wide
-  render is laid out for the extra width rather than stretched. The
+- **The wallpaper is generated, not downloaded.** `wallpapers/` holds two
+  designs built around the same mark as the boot splash, with the scripts that
+  produced them. *Starch Orbit*, the default, is a cartoon space scene in the
+  Neon Blue colours with the mark as a neon mountain on a moon, drawn by
+  `neon-scenes.py` at 3840x2160, 5120x2880 and 5120x2160. The starch lattice,
+  from `make-wallpaper.sh`, is the quieter one, at 3840x2160 and 5120x2160.
+  `install.sh` copies them all into `~/Pictures/wallpapers` and picks a render
+  by the panel: the wide one, laid out for the extra width rather than
+  stretched, on an ultrawide; the 5K one on a 16:9 panel wider than 4K. The
   `DEFAULT_WALLPAPER` at the top of `install.sh` names the design, not a file.
   There is a light lattice too, `starch-lattice-light`, for light themes:
   while the wallpaper is either lattice, switching between a dark and a
@@ -486,8 +490,10 @@ keymap keeps one shape.
   `font`, a `mono` font and `icons`. *Adwaita Light* uses all three for
   GNOME's default look — libadwaita's light colours and blue accent, Adwaita
   Sans and Adwaita Mono, Adwaita icons. Open terminals change colour but keep
-  their font until reopened. A first install starts in Catppuccin Mocha Blue
-  High Contrast (`DEFAULT_THEME` in `install.sh`).
+  their font until reopened. A first install starts in Neon Blue
+  (`DEFAULT_THEME` in `install.sh`): near-black, with the terminal's text, the
+  window borders and the highlights in bright electric blue. The login screen
+  wears the same colours.
 - **Floating workspaces.** Each workspace tiles or floats on its own.
   `SUPER + SHIFT + V` floats every window on the workspace in front of you,
   and every one that opens there or is moved there, for a stacking desktop

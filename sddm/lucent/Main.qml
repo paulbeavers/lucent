@@ -2,8 +2,7 @@
 //
 // Laid out like hyprlock.conf, so logging in and unlocking look like the same
 // screen: the wallpaper dimmed, a large clock, the date, and one rounded field.
-// The colours are Catppuccin Mocha Blue, install.sh's DEFAULT_THEME. They are
-// fixed: the greeter runs as the sddm user before anyone has logged in, so
+// The colours are Neon Blue's, install.sh's DEFAULT_THEME. They are fixed: the greeter runs as the sddm user before anyone has logged in, so
 // there is no chosen theme to follow yet.
 //
 // Try it without logging out:
@@ -15,15 +14,15 @@ Rectangle {
     id: root
     width: 1280
     height: 800
-    color: "#1e1e2e"
+    color: "#070c12"
 
-    readonly property color crust:    "#11111b"
-    readonly property color surface0: "#313244"
-    readonly property color overlay:  "#6c7086"
-    readonly property color subtext:  "#a6adc8"
-    readonly property color text:     "#cdd6f4"
-    readonly property color accent:   "#74c7ec"
-    readonly property color red:      "#f38ba8"
+    readonly property color crust:    "#000306"
+    readonly property color surface0: "#1c4f86"
+    readonly property color overlay:  "#3d7fc4"
+    readonly property color subtext:  "#66cfff"
+    readonly property color text:     "#80e8ff"
+    readonly property color accent:   "#66f5ff"
+    readonly property color red:      "#ff1f4f"
     readonly property string font:    "JetBrainsMono Nerd Font"
 
     property bool failed: false

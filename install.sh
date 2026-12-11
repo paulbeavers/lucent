@@ -38,13 +38,13 @@ DEFAULT_SCALE_DEN=3
 # Colour scheme applied on a first install. A re-run keeps whatever was last
 # picked with SUPER+SHIFT+T instead, so this only ever decides the starting
 # point. Must match a filename in config/hypr/themes/ without the extension.
-DEFAULT_THEME=catppuccin-mocha-blue-contrast
+DEFAULT_THEME=neon-blue
 
 # Wallpaper applied on a first install, on the same terms as DEFAULT_THEME: a
 # re-run keeps whatever was last picked with SUPER+W. Names a design in
 # wallpapers/ rather than a path, because each design ships two renders and
 # which one fits depends on the panel in front of it.
-DEFAULT_WALLPAPER=starch-lattice
+DEFAULT_WALLPAPER=starch-orbit
 
 # Neither Fedora nor Ubuntu packages a Hyprland that can read this config:
 # Fedora has none, and Ubuntu 26.04's universe has 0.53.3. When nothing on the
@@ -569,7 +569,7 @@ write_greeter() {
         echo "    misc = {"
         echo "        disable_hyprland_logo    = true,"
         echo "        disable_splash_rendering = true,"
-        echo "        background_color         = \"rgb(1e1e2e)\","
+        echo "        background_color         = \"rgb(070c12)\","
         echo "    },"
         echo "    -- Both popups would land on the login screen, over the password field."
         echo "    ecosystem = { no_update_news = true, no_donation_nag = true },"
@@ -2984,12 +2984,16 @@ KBLUA
     # nothing to put in it yet — an empty picker beats one that errors out.
     [[ $DRY_RUN -eq 1 ]] || mkdir -p "$wall_dir"
 
-    # Both renders of a design are laid out for their width rather than being
-    # one image stretched, so the panel's aspect picks between them and its
-    # pixel count does not. 19/10 sits between 16:9 and the 64:27 of an
-    # ultrawide, so anything wider than a widescreen gets the wide layout.
+    # The wide render of a design is laid out for its width rather than being
+    # the 16:9 one stretched, so the panel's aspect picks between them first.
+    # 19/10 sits between 16:9 and the 64:27 of an ultrawide, so anything wider
+    # than a widescreen gets the wide layout. A design with a 5K render
+    # (5120x2880, the same picture as 3840x2160) gets it on panels wider than
+    # 4K, which would otherwise scale the 4K one up and soften it.
     if (( max_w * 10 > max_h * 19 )); then
         wallpaper="$wall_dir/$DEFAULT_WALLPAPER-5120x2160.png"
+    elif (( max_w > 3840 )) && [[ -f "$SCRIPT_DIR/wallpapers/$DEFAULT_WALLPAPER-5120x2880.png" ]]; then
+        wallpaper="$wall_dir/$DEFAULT_WALLPAPER-5120x2880.png"
     else
         wallpaper="$wall_dir/$DEFAULT_WALLPAPER-3840x2160.png"
     fi

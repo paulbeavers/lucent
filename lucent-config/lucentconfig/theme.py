@@ -15,29 +15,28 @@ from gi.repository import Gdk, Gio, Gtk
 from . import paths
 
 # Used when colors.css is missing, which is the case on live media and on any
-# machine where theme.sh has not run yet. Plain Catppuccin Mocha: install.sh's
-# default theme, catppuccin-mocha-blue-contrast, is a variant of it, so the app
-# looks close to right rather than unstyled.
+# machine where theme.sh has not run yet. Neon Blue's roles, install.sh's
+# default theme, so the app looks right rather than unstyled.
 FALLBACK = """
-@define-color crust     #11111b;
-@define-color mantle    #181825;
-@define-color base      #1e1e2e;
-@define-color surface0  #313244;
-@define-color surface1  #45475a;
-@define-color overlay   #6c7086;
-@define-color subtext   #a6adc8;
-@define-color text      #cdd6f4;
-@define-color rosewater #f5e0dc;
-@define-color red       #f38ba8;
-@define-color peach     #fab387;
-@define-color yellow    #f9e2af;
-@define-color green     #a6e3a1;
-@define-color teal      #94e2d5;
-@define-color sapphire  #74c7ec;
-@define-color blue      #89b4fa;
-@define-color lavender  #b4befe;
-@define-color mauve     #cba6f7;
-@define-color pink      #f5c2e7;
+@define-color crust     #000306;
+@define-color mantle    #03070c;
+@define-color base      #070c12;
+@define-color surface0  #1c4f86;
+@define-color surface1  #245f9e;
+@define-color overlay   #3d7fc4;
+@define-color subtext   #66cfff;
+@define-color text      #80e8ff;
+@define-color rosewater #ff9a1f;
+@define-color red       #ff1f4f;
+@define-color peach     #ff8c00;
+@define-color yellow    #ffe814;
+@define-color green     #39ff14;
+@define-color teal      #00ffd5;
+@define-color sapphire  #00d4ff;
+@define-color blue      #5c9fff;
+@define-color lavender  #ff9a1f;
+@define-color mauve     #66f5ff;
+@define-color pink      #ff44cc;
 """
 
 
