@@ -1305,6 +1305,15 @@ PENDING_UNITS=()
 unit_enabled NetworkManager.service || PENDING_UNITS+=(NetworkManager.service)
 [[ $DO_BLUETOOTH -eq 1 ]] && { unit_enabled bluetooth.service || PENDING_UNITS+=(bluetooth.service); }
 [[ $DO_DM        -eq 1 ]] && { unit_enabled "$DM_UNIT"        || PENDING_UNITS+=("$DM_UNIT"); }
+# Network time, on Arch only: Fedora (chrony) and Ubuntu (timesyncd) turn it
+# on themselves, and Arch's install guide recommends it but leaves it off.
+# systemd-timesyncd ships with systemd, so it needs no package. Left alone if
+# another NTP client is already enabled; two would fight over the clock.
+if [[ $DISTRO == arch ]] && ! unit_enabled systemd-timesyncd.service \
+   && ! unit_enabled chronyd.service && ! unit_enabled ntpd.service \
+   && ! unit_enabled openntpd.service; then
+    PENDING_UNITS+=(systemd-timesyncd.service)
+fi
 
 DM_CONFIGURED=0
 # Both markers: machines installed before the rename to lucent carry the old one,
