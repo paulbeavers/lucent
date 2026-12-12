@@ -51,6 +51,14 @@
 # foot's opacity, 0 to 1, in place of the default: 1.0 under a light palette,
 # 0.95 under a dark one.
 #
+#   terminal_text = e6f4ff
+#
+# foot's text colour, in place of `text`, which is also the bar's, the dock's,
+# the menus' and every other text on the desktop. Neon Blue keeps its bright
+# blue there and gives the terminal a near-white with a blue tint, which is
+# easier on the eyes for a screenful of output. Part of the palette, so with
+# `terminal` set it comes from that theme.
+#
 # Two configs are patched in place instead of getting their own file:
 #
 #   wofi/style.css       wofi hands GTK the stylesheet as a string rather than
@@ -864,7 +872,7 @@ render_foot_palette() {
         else
             echo "alpha=0.95"
         fi
-        echo "foreground=${C[text]}"
+        echo "foreground=${C[terminal_text]:-${C[text]}}"
         echo "background=${C[base]}"
         echo "selection-foreground=${C[base]}"
         echo "selection-background=${C[rosewater]}"

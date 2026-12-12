@@ -1,9 +1,10 @@
 # Neon Blue
 # Neon, with blue where Neon is green. The same near-black backgrounds, the
 # same orange for the clock, cursor and selection, the same glowing surfaces;
-# but the terminal's text and the focused window border are a bright electric
+# but the focused window border and the desktop's text are a bright electric
 # blue, and so is everything Neon highlights in green — the selected
-# workspace, the active tab, the selected row.
+# workspace, the active tab, the selected row. The terminal's text is almost
+# white, with only a blue tint, so a screenful of output stays easy to read.
 #
 # Two blues, so the border's gradient still reads as a light source: the
 # brighter one is the text and the border's lit half, the deeper one its other
@@ -22,7 +23,8 @@ surface0  = 1c4f86   # inactive window border, and the panel fill
 surface1  = 245f9e   # inactive workspace digits; also the terminal's ANSI black
 overlay   = 3d7fc4
 subtext   = 66cfff
-text      = 80e8ff   # the terminal's text
+text      = 80e8ff   # the desktop's text
+terminal_text = e6f4ff   # the terminal's text: near-white, tinted blue
 rosewater = ff9a1f   # cursor, selection and url — orange, so it reads as "here"
 red       = ff1f4f
 peach     = ff8c00
