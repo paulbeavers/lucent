@@ -17,6 +17,12 @@
 //
 //     qs -p ~/.config/lucent-shell ipc call overview toggle|open|close
 //
+// And the system overview (SystemWindow), on mod + A:
+//
+//     qs -p ~/.config/lucent-shell ipc call system toggle|open|close
+//
+// Opening either closes the other.
+//
 // UseQApplication: the tray's menus are platform menus, which need it.
 
 import QtQuick
@@ -27,6 +33,9 @@ ShellRoot {
     id: root
 
     property bool overviewOpen: false
+    property bool systemOpen: false
+    onOverviewOpenChanged: if (overviewOpen) systemOpen = false
+    onSystemOpenChanged: if (systemOpen) overviewOpen = false
 
     Variants {
         model: Settings.panelMode ? Quickshell.screens : []
@@ -60,6 +69,23 @@ ShellRoot {
             open: root.overviewOpen
             onCloseRequested: root.overviewOpen = false
         }
+    }
+
+    Variants {
+        model: Quickshell.screens
+        delegate: SystemWindow {
+            required property var modelData
+            screen: modelData
+            open: root.systemOpen
+            onCloseRequested: root.systemOpen = false
+        }
+    }
+
+    IpcHandler {
+        target: "system"
+        function toggle(): void { root.systemOpen = !root.systemOpen; }
+        function open(): void { root.systemOpen = true; }
+        function close(): void { root.systemOpen = false; }
     }
 
     IpcHandler {

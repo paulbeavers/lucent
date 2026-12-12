@@ -487,6 +487,10 @@ keymap keeps one shape.
   that workspace. It is part
   of lucent-shell, built on Hyprland's IPC and screen capture, not a
   Hyprland plugin, so a Hyprland update does not break it.
+- **System overview.** `SUPER + A` dims the desktop the same way and shows
+  the machine at a glance: fastfetch's facts on the left; CPU and memory
+  graphs, the busiest processes as `top` lists them, and disk space on the
+  right. Escape or a click outside closes it.
 - **Bottom or top.** The same page puts the dock, or the panel, at the
   bottom or the top of the screen. `dock.sh --position top` from a terminal;
   `~/.config/lucent/dock-position` records it.

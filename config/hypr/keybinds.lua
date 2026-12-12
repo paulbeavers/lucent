@@ -209,6 +209,10 @@ end
 -- (OverviewWindow.qml). Arrows or Tab to choose, Enter or a click to go.
 bind(mod .. " + O", hl.dsp.exec_cmd("qs -p ~/.config/lucent-shell ipc call overview toggle"),
      "Workspace overview")
+-- The machine at a glance: fastfetch's facts, and CPU, memory and disk graphs
+-- (SystemWindow.qml).
+bind(mod .. " + A", hl.dsp.exec_cmd("qs -p ~/.config/lucent-shell ipc call system toggle"),
+     "System overview")
 
 -- Scroll through workspaces. "m" = monitor-relative, so it stays on screen.
 bind(mod .. " + Tab",          hl.dsp.focus({ workspace = "m+1" }), "Next workspace")
