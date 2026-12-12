@@ -51,7 +51,7 @@
 # foot's opacity, 0 to 1, in place of the default: 1.0 under a light palette,
 # 0.95 under a dark one.
 #
-#   terminal_text = e6f4ff
+#   terminal_text = f6fcff
 #
 # foot's text colour, in place of `text`, which is also the bar's, the dock's,
 # the menus' and every other text on the desktop. Neon Blue keeps its bright
