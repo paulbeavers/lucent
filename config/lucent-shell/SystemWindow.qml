@@ -1,5 +1,5 @@
 // The system overview: what fastfetch says about the machine, beside live
-// graphs of the CPU and memory and a bar for each disk. mod + A opens it, on
+// graphs of the CPU, memory and network and a bar for each disk. mod + A opens it, on
 // the focused monitor, over the dimmed desktop, like the workspace overview.
 // Escape, mod + A again, or a click outside the card closes it.
 //
@@ -11,6 +11,12 @@
 // every two while it is not, so it opens on a minute or two of history
 // rather than an empty graph. The CPU figure is the same sum the bar's uses
 // (Sys.qml), and memory is MemTotal less MemAvailable, as there.
+//
+// The network graph is /proc/net/dev, read with the others: bytes in and out
+// per second, summed over the real interfaces. Loopback, containers' and
+// VMs' bridges and virtual ends, and VPN tunnels are left out, since their
+// traffic also crosses a real interface and would be counted twice. It has
+// no fixed top, so it is scaled to the busiest second in its history.
 
 import QtQuick
 import QtQuick.Layouts
@@ -57,6 +63,31 @@ PanelWindow {
     property real swapUsed: 0
     property real now: Date.now()
 
+    property var rxHistory: []       // bytes per second, oldest first
+    property var txHistory: []
+    property real rxNow: 0
+    property real txNow: 0
+    property var lastNet: null       // { rx, tx, t }
+    readonly property real netScale: {
+        // The busiest second in view, with a floor so an idle link's few
+        // packets do not fill the graph.
+        let m = 16384;
+        for (const v of rxHistory) if (v > m) m = v;
+        for (const v of txHistory) if (v > m) m = v;
+        return m;
+    }
+
+    function skipIface(name) {
+        return /^(lo|veth|docker|br-|virbr|vnet|tun|tap|wg|tailscale|zt)/.test(name);
+    }
+
+    function rate(b) {
+        if (b >= 1048576) return (b / 1048576).toFixed(1) + " MiB/s";
+        if (b >= 1024) return Math.round(b / 1024) + " KiB/s";
+        return Math.round(b) + " B/s";
+    }
+
+
     function push(list, v) {
         const out = list.concat([v]);
         return out.length > historyLength ? out.slice(out.length - historyLength) : out;
@@ -65,7 +96,19 @@ PanelWindow {
     function parseProc(text) {
         const totals = {};
         const mem = {};
+        let rx = 0, tx = 0;
         for (const line of text.split("\n")) {
+            // /proc/net/dev: "  name: rx_bytes … (8 receive fields) tx_bytes …".
+            // A large counter can touch the colon, so split on it first.
+            const nd = line.match(/^\s*([^\s:]+):\s*(\d+(?:\s+\d+){15})\s*$/);
+            if (nd) {
+                if (!skipIface(nd[1])) {
+                    const v = nd[2].split(/\s+/).map(Number);
+                    rx += v[0];
+                    tx += v[8];
+                }
+                continue;
+            }
             const f = line.trim().split(/\s+/);
             if (/^cpu\d*$/.test(f[0])) {
                 const v = f.slice(1).map(Number);
@@ -95,12 +138,24 @@ PanelWindow {
         swapUsed = swapTotal - (mem.SwapFree || 0);
         if (memTotal > 0)
             memHistory = push(memHistory, memUsed / memTotal);
-        now = Date.now();
+
+        const t = Date.now();
+        // A counter that went backwards (an interface went away) gives no
+        // sample rather than a negative one.
+        if (lastNet && t > lastNet.t && rx >= lastNet.rx && tx >= lastNet.tx) {
+            const dt = (t - lastNet.t) / 1000;
+            rxNow = (rx - lastNet.rx) / dt;
+            txNow = (tx - lastNet.tx) / dt;
+            rxHistory = push(rxHistory, rxNow);
+            txHistory = push(txHistory, txNow);
+        }
+        lastNet = { rx: rx, tx: tx, t: t };
+        now = t;
     }
 
     Process {
         id: procProc
-        command: ["cat", "/proc/stat", "/proc/meminfo"]
+        command: ["cat", "/proc/stat", "/proc/meminfo", "/proc/net/dev"]
         stdout: StdioCollector { onStreamFinished: win.parseProc(text) }
     }
 
@@ -262,8 +317,15 @@ PanelWindow {
         id: g
         property var values: []
         property color lineColor: Theme.c("blue")
+        // An optional second line, drawn over the first (the network's sent
+        // beside its received). Values are divided by scale, so 0..1 by
+        // default.
+        property var values2: []
+        property color lineColor2: Theme.c("pink")
+        property real scale: 1
         property int length: win.historyLength
         onValuesChanged: requestPaint()
+        onValues2Changed: requestPaint()
         onWidthChanged: requestPaint()
         onPaint: {
             const ctx = getContext("2d");
@@ -278,28 +340,33 @@ PanelWindow {
                 ctx.lineTo(w, Math.round(h * q / 4) + 0.5);
                 ctx.stroke();
             }
-            if (v.length < 2) return;
             const step = w / (length - 1);
-            const x0 = w - (v.length - 1) * step;
-            const y = val => h - 2 - val * (h - 4);
-            ctx.beginPath();
-            ctx.moveTo(x0, h);
-            for (let i = 0; i < v.length; i++) ctx.lineTo(x0 + i * step, y(v[i]));
-            ctx.lineTo(w, h);
-            ctx.closePath();
-            const grad = ctx.createLinearGradient(0, 0, 0, h);
-            grad.addColorStop(0, Qt.rgba(lineColor.r, lineColor.g, lineColor.b, 0.45));
-            grad.addColorStop(1, Qt.rgba(lineColor.r, lineColor.g, lineColor.b, 0.03));
-            ctx.fillStyle = grad;
-            ctx.fill();
-            ctx.beginPath();
-            for (let i = 0; i < v.length; i++) {
-                if (i === 0) ctx.moveTo(x0, y(v[0]));
-                else ctx.lineTo(x0 + i * step, y(v[i]));
-            }
-            ctx.strokeStyle = lineColor;
-            ctx.lineWidth = 2;
-            ctx.stroke();
+            const k = scale > 0 ? scale : 1;
+            const y = val => h - 2 - Math.min(1, val / k) * (h - 4);
+            const series = (vals, col) => {
+                if (vals.length < 2) return;
+                const x0 = w - (vals.length - 1) * step;
+                ctx.beginPath();
+                ctx.moveTo(x0, h);
+                for (let i = 0; i < vals.length; i++) ctx.lineTo(x0 + i * step, y(vals[i]));
+                ctx.lineTo(w, h);
+                ctx.closePath();
+                const grad = ctx.createLinearGradient(0, 0, 0, h);
+                grad.addColorStop(0, Qt.rgba(col.r, col.g, col.b, 0.45));
+                grad.addColorStop(1, Qt.rgba(col.r, col.g, col.b, 0.03));
+                ctx.fillStyle = grad;
+                ctx.fill();
+                ctx.beginPath();
+                for (let i = 0; i < vals.length; i++) {
+                    if (i === 0) ctx.moveTo(x0, y(vals[0]));
+                    else ctx.lineTo(x0 + i * step, y(vals[i]));
+                }
+                ctx.strokeStyle = col;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            };
+            series(values, lineColor);
+            series(values2, lineColor2);
         }
     }
 
@@ -336,8 +403,18 @@ PanelWindow {
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
             Text { text: icon; color: accent; font.family: Theme.font; font.pixelSize: 18 }
             Text { text: title; color: Theme.c("text"); font.family: Theme.font; font.pixelSize: 16; font.bold: true }
-            Item { Layout.fillWidth: true }
-            Text { text: figure; color: accent; font.family: Theme.font; font.pixelSize: 16; font.bold: true }
+            // The figure takes the rest of the row and is cut short rather
+            // than spilling out of a narrow card.
+            Text {
+                text: figure
+                color: accent
+                font.family: Theme.font
+                font.pixelSize: 16
+                font.bold: true
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideLeft
+            }
         }
         ColumnLayout {
             id: inner
@@ -376,8 +453,8 @@ PanelWindow {
 
                 // ── fastfetch ────────────────────────────────────────────
                 ColumnLayout {
-                    Layout.preferredWidth: card.width * 0.42
-                    Layout.maximumWidth: card.width * 0.42
+                    Layout.preferredWidth: card.width * 0.36
+                    Layout.maximumWidth: card.width * 0.36
                     Layout.fillHeight: true
                     spacing: 6
 
@@ -537,7 +614,7 @@ PanelWindow {
                             title: "Memory"
                             icon: "\uefc5"
                             accent: Theme.c("mauve")
-                            figure: win.gib(win.memUsed * 1024) + " / " + win.gib(win.memTotal * 1024)
+                            figure: (win.memUsed / 1048576).toFixed(1) + " / " + win.gib(win.memTotal * 1024)
 
                             Graph {
                                 Layout.fillWidth: true
@@ -568,6 +645,53 @@ PanelWindow {
                                     font.family: Theme.font
                                     font.pixelSize: 12
                                 }
+                            }
+                        }
+
+                        Section {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            title: "Network"
+                            icon: "\uf0ec"
+                            accent: Theme.c("sapphire")
+
+                            Graph {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 110
+                                Layout.minimumHeight: 80
+                                values: win.rxHistory
+                                lineColor: Theme.c("sapphire")
+                                values2: win.txHistory
+                                lineColor2: Theme.c("pink")
+                                scale: win.netScale
+
+                                // What the top of the graph stands for.
+                                Text {
+                                    anchors { top: parent.top; left: parent.left }
+                                    text: win.rate(win.netScale)
+                                    color: Theme.c("subtext")
+                                    font.family: Theme.font
+                                    font.pixelSize: 11
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 14
+                                Text {
+                                    text: "\u2193 " + win.rate(win.rxNow)
+                                    color: Theme.c("sapphire")
+                                    font.family: Theme.font
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                }
+                                Text {
+                                    text: "\u2191 " + win.rate(win.txNow)
+                                    color: Theme.c("pink")
+                                    font.family: Theme.font
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                }
+                                Item { Layout.fillWidth: true }
                             }
                         }
                     }
