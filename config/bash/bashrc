@@ -24,10 +24,12 @@ shopt -s checkwinsize globstar extglob cdspell dirspell
 
 # ---- Environment -----------------------------------------------------------
 
+# nvim is the editor programs open; vi is plain vim, and nv is nvim.
 if command -v nvim >/dev/null; then
     export EDITOR=nvim VISUAL=nvim
-    alias vi=nvim
+    alias nv=nvim
 fi
+command -v vim >/dev/null && alias vi=vim
 export LESS='-R -F -i -M'
 export VIRTUAL_ENV_DISABLE_PROMPT=1     # the prompt below shows the venv itself
 
