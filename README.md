@@ -487,8 +487,8 @@ keymap keeps one shape.
   that workspace. It is part
   of lucent-shell, built on Hyprland's IPC and screen capture, not a
   Hyprland plugin, so a Hyprland update does not break it.
-- **System overview.** `SUPER + A`, or a click on the bar's CPU or memory
-  figure, dims the desktop the same way and shows the machine at a glance:
+- **System overview.** `SUPER + A`, or a click on the bar's CPU, memory or
+  temperature figure, dims the desktop the same way and shows the machine at a glance:
   fastfetch's facts on the left; CPU (with its temperature, where there is a
   sensor), memory and network graphs, the busiest processes as `top` lists
   them, and disk space on the right. Under

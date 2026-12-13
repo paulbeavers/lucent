@@ -6,4 +6,5 @@ import QtQuick
 Pill {
     text: Sys.hasTemp ? Sys.tempC + "°C" : ""
     fg: Sys.tempCritical ? Theme.c("red") : Theme.c("yellow")
+    onClicked: Settings.systemOpen = !Settings.systemOpen
 }

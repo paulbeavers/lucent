@@ -17,8 +17,8 @@
 //
 //     qs -p ~/.config/lucent-shell ipc call overview toggle|open|close
 //
-// And the system overview (SystemWindow), on mod + A or a click on the bar's CPU
-// or memory:
+// And the system overview (SystemWindow), on mod + A or a click on the bar's CPU,
+// memory or temperature:
 //
 //     qs -p ~/.config/lucent-shell ipc call system toggle|open|close
 //

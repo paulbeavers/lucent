@@ -276,6 +276,10 @@ PanelWindow {
     // fact above Health, so the least useful ones, memory (which
     // has its own card) and the palette go.
     readonly property bool compact: card.height < 800
+    // Below this, as on either MacBook at scale 2, the amounts do not fit
+    // beside the Memory card's title, so they go under its graph.
+    readonly property bool narrow: card.width < 1400
+    readonly property string memText: (memUsed / 1048576).toFixed(1) + " / " + gib(memTotal * 1024)
 
     // fastfetch's results, as the lines it would print.
     readonly property var rows: {
@@ -740,7 +744,8 @@ PanelWindow {
                             title: "Memory"
                             icon: "\uefc5"
                             accent: Theme.c("mauve")
-                            figure: (win.memUsed / 1048576).toFixed(1) + " / " + win.gib(win.memTotal * 1024)
+                            figure: !win.narrow ? win.memText
+                                  : win.memTotal > 0 ? Math.round(100 * win.memUsed / win.memTotal) + "%" : ""
 
                             Graph {
                                 Layout.fillWidth: true
@@ -748,6 +753,14 @@ PanelWindow {
                                 Layout.minimumHeight: 80
                                 values: win.memHistory
                                 lineColor: Theme.c("mauve")
+                            }
+                            Text {
+                                visible: win.narrow
+                                text: win.memText
+                                color: Theme.c("mauve")
+                                font.family: Theme.font
+                                font.pixelSize: 12
+                                font.bold: true
                             }
                             RowLayout {
                                 Layout.fillWidth: true
