@@ -55,6 +55,9 @@ def build(window):
     card.add(Row("Modifier key", _value(_short(paths.KEYS_LUA), dim=True),
                  "Read by keybinds.lua before it binds anything. Delete it to "
                  "go back to Super."))
+    card.add(Row("Window opacity", _value(_short(paths.OPACITY_LUA), dim=True),
+                 "Read by theme.lua and rules.lua. Delete it to go back to "
+                 "the theme's own."))
     card.add(Row("Lid", _value(str(readback.LID_CONF), dim=True),
                  "The only file outside your home directory. Needs a password."))
     card.add(Row("Show at login", _value(_short(paths.STATE), dim=True),
