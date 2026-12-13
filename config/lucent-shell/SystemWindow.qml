@@ -701,9 +701,15 @@ PanelWindow {
                                 values: win.cpuHistory
                                 lineColor: Theme.c("peach")
                             }
+                            // A third of the card has room for two columns with
+                            // their labels. Four are wider than it, and push the
+                            // graph out with them. Past eight cores, two columns
+                            // would be too tall, so it is four of bars alone.
                             GridLayout {
+                                id: coreGrid
+                                readonly property bool labels: win.cores.length <= 8
                                 Layout.fillWidth: true
-                                columns: win.cores.length <= 4 ? 2 : 4
+                                columns: labels ? 2 : 4
                                 columnSpacing: 14
                                 rowSpacing: 6
                                 Repeater {
@@ -714,6 +720,7 @@ PanelWindow {
                                         Layout.fillWidth: true
                                         spacing: 8
                                         Text {
+                                            visible: coreGrid.labels
                                             text: "C" + index
                                             color: Theme.c("subtext")
                                             font.family: Theme.font
@@ -726,6 +733,7 @@ PanelWindow {
                                             barColor: Theme.c("peach")
                                         }
                                         Text {
+                                            visible: coreGrid.labels
                                             text: Math.round(modelData * 100) + "%"
                                             color: Theme.c("text")
                                             font.family: Theme.font
