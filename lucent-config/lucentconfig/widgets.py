@@ -1,11 +1,5 @@
-"""The handful of widgets libadwaita would have given us.
-
-A settings app is almost entirely one shape: a title, an optional line of
-explanation under it, and a control pushed to the right. libadwaita calls that
-an ActionRow. Writing it by hand is about a screen of code and buys back
-complete control of the styling, which is the whole reason for not using
-libadwaita here.
-"""
+"""The few widgets the pages are made of. Not libadwaita's, whose styling
+resists being overridden."""
 
 from gi.repository import Gtk
 
@@ -41,11 +35,7 @@ class Row(Gtk.Box):
 
 
 class Card(Gtk.Box):
-    """A rounded group of rows, with hairlines between them.
-
-    Separators are added by the card rather than by the rows so that the first
-    and last row never draw one — the same reason a list draws its own rules.
-    """
+    """A rounded group of rows, with hairlines between them."""
 
     def __init__(self):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
@@ -63,7 +53,7 @@ class Card(Gtk.Box):
 
 
 class Page(Gtk.Box):
-    """A scrollable settings page: heading, then any number of sections."""
+    """A heading, then any number of sections."""
 
     def __init__(self, title, subtitle=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -90,12 +80,10 @@ class Page(Gtk.Box):
 
 
 def dropdown(options, selected=0, on_change=None):
-    """A Gtk.DropDown over a list of display strings."""
+    """A menu of strings; `on_change` gets the index picked."""
     widget = Gtk.DropDown.new_from_strings(list(options))
-    widget.set_selected(selected if 0 <= selected < len(options) else 0)
+    widget.set_selected(selected)
     if on_change:
-        # notify::selected fires while the list is being populated too, so
-        # callers get the index and decide for themselves whether it is news.
         widget.connect("notify::selected", lambda w, _p: on_change(w.get_selected()))
     return widget
 
@@ -128,10 +116,7 @@ def percent_slider(value, lowest=0, on_change=None):
     return widget
 
 
-def button(text, *, accent=False, on_click=None):
+def button(text, on_click):
     widget = Gtk.Button(label=text)
-    if accent:
-        widget.add_css_class("sc-accent")
-    if on_click:
-        widget.connect("clicked", lambda _w: on_click())
+    widget.connect("clicked", lambda _w: on_click())
     return widget

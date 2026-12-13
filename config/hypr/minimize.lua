@@ -1,24 +1,14 @@
 --------------------------------------------------------------------------------
 --  Minimize — SUPER + M, and SUPER + CTRL + M to bring the last one back
 --
---  Hyprland has no minimized state, so a minimized window is one parked on a
---  special workspace, `special:minimized`, that nothing ever shows. The dock
---  (config/lucent-shell) lists the windows there after its separator, and a
---  click brings one back to the workspace you are on, which is where you
---  were looking when you went for it.
+--  Hyprland has no minimized state, so a minimized window is one parked on
+--  `special:minimized`, which nothing ever shows. The dock lists the windows
+--  there, and a click brings one back to the workspace you are on. Where the
+--  window is is the only state, so it survives a reload.
 --
 --  Apps' own minimize buttons do nothing on Hyprland 0.57: xdg-shell's
---  set_minimized only feeds the fullscreen request path, and only the
---  foreign-toplevel protocol (a taskbar asking) reaches the Lua config, as
---  window.minimize. That one is honoured below.
---
---  Bringing a window back is a silent move and then a focus. A plain move out
---  of a special workspace also closes whatever special workspace that monitor
---  is showing, which would take the scratchpad with it.
---
---  The state is where the window is, so it survives a reload: no list here.
---  floatall.lua ignores moves onto special workspaces, so a window floated by
---  a floating workspace is still floating when it comes back.
+--  set_minimized never reaches Lua, only a taskbar's request does
+--  (window.minimize, below).
 --------------------------------------------------------------------------------
 
 local M = {}
@@ -43,6 +33,8 @@ local function here()
     return tonumber(ws.name) or ("name:" .. ws.name)
 end
 
+-- A silent move, then a focus: a plain move out of a special workspace also
+-- closes whichever one that monitor is showing, the scratchpad included.
 function M.restore(w)
     local target = here()
     if not w or not target then return end
@@ -51,8 +43,7 @@ function M.restore(w)
     hl.dispatch(hl.dsp.focus({ window = win }))
 end
 
--- The window minimized last: of those parked, the one focused most recently,
--- which is the one that had focus when SUPER + M sent it away.
+-- The window minimized last is the parked one that had focus most recently.
 function M.restore_last()
     local last
     for _, w in ipairs(hl.get_windows()) do

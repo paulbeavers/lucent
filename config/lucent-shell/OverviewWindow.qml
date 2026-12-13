@@ -1,5 +1,5 @@
-// The workspace overview: every workspace as a tile, with live previews of its
-// windows where they sit. mod + O opens it, on the monitor that has focus.
+// The workspace overview: every workspace as a tile, with previews of its windows
+// where they sit. mod + O opens it, on the monitor that has focus.
 //
 //     ← → ↑ ↓, Tab, Shift+Tab   choose a workspace
 //     Enter, or a click         go there
@@ -7,19 +7,10 @@
 //     Escape, mod + O, or a click outside the tiles
 //                               close it
 //
-// It shows the same workspaces as the bar: 1 to 5 always, 6 to 10 while
-// something is on them, and the one in front of you.
-//
-// Nothing here is a Hyprland plugin. The windows and workspaces come from
-// Hyprland's IPC (Hypr.qml, and Quickshell's own tracking), and the previews
-// from Hyprland's toplevel export protocol, through Quickshell's
-// ScreencopyView. Each window is captured once, when the overview opens, not
-// live: a dozen live captures made the pointer lag under VMware, where the
-// shell draws without the GPU and every frame of every window is copied
-// through memory. A plugin is built against Hyprland's internals and breaks
-// with them; hyprexpo, which this replaces as an idea, was dropped by the
-// Hyprland team in 2026 for that reason. A window with no capture yet, or none
-// at all, shows its app's icon instead.
+// The previews come from Hyprland's toplevel export protocol. Each window is
+// captured once, when the overview opens: under VMware, where the shell draws
+// without the GPU, live captures made the pointer lag. A window with no capture
+// shows its app's icon.
 
 import QtQuick
 import Quickshell
@@ -33,7 +24,6 @@ PanelWindow {
     property bool open: false
     signal closeRequested()
 
-    // Only the focused monitor gets it: one overview, where you are looking.
     readonly property var monitor: screen ? Hyprland.monitorFor(screen) : null
     readonly property bool focusedHere: !!monitor && !!Hyprland.focusedMonitor
                                         && Hyprland.focusedMonitor.name === monitor.name
@@ -181,7 +171,10 @@ PanelWindow {
                                 }
 
                                 Repeater {
-                                    model: win.visible ? win.windowsOn(tile.modelData) : []
+                                    model: ScriptModel {
+                                        objectProp: "address"
+                                        values: win.visible ? win.windowsOn(tile.modelData) : []
+                                    }
 
                                     delegate: Rectangle {
                                         id: wrect
@@ -221,8 +214,7 @@ PanelWindow {
                                     }
                                 }
 
-                                // Over the windows: a click anywhere on the tile goes to the
-                                // workspace.
+                                // Over the windows, so a click on one goes to its workspace.
                                 MouseArea {
                                     anchors.fill: parent
                                     z: 1
@@ -232,7 +224,7 @@ PanelWindow {
                                 }
                             }
 
-                            Text {
+                            Label {
                                 id: label
                                 anchors.top: frame.bottom
                                 anchors.topMargin: 8
@@ -243,7 +235,6 @@ PanelWindow {
                                            + (Hypr.windowCount(tile.modelData) === 1 ? " window" : " windows")
                                          : "")
                                 color: tile.isSelected ? Theme.c("mauve") : Theme.c("subtext")
-                                font.family: Theme.font
                                 font.pixelSize: 16
                                 font.bold: tile.isSelected
                             }

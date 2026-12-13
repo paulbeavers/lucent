@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# tools/git-hooks, on scratch repositories: a commit in lucent moves starch's pin,
+# from the checkout and from a worktree, and nothing else is committed or pushed.
+set -euo pipefail
+
+REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+W="$(mktemp -d)"
+trap 'rm -rf "$W"' EXIT
+cd "$W"
+# A hook or a worktree running this would point git at the wrong repository.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars) STARCH_REPO
+export GIT_CONFIG_GLOBAL="$W/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --global user.name test
+git config --global user.email test@example.invalid
+git config --global init.defaultBranch main
+git config --global protocol.file.allow always
+git config --global advice.detachedHead false
+
+failed=0
+is() { [[ $2 == "$3" ]] || { printf 'FAIL %s\n  expected: %s\n  got:      %s\n' "$1" "$2" "$3"; failed=1; }; }
+quiet() { "$@" >/dev/null 2>&1; }
+
+git init -q --bare lucent.git
+git init -q --bare starch.git
+quiet git clone lucent.git lucent
+mkdir -p lucent/tools; cp -R "$REPO/tools/git-hooks" lucent/tools/
+git -C lucent add .; git -C lucent commit -qm first; quiet git -C lucent push origin HEAD
+quiet git clone starch.git starch
+quiet git -C starch submodule add "$W/lucent.git" lucent
+git -C starch commit -qm first; quiet git -C starch push origin HEAD
+
+pin()    { git -C starch rev-parse main:lucent; }
+pushed() { git -C "$1.git" rev-parse main; }
+commit() { echo "$RANDOM" >> "$1/file"; git -C "$1" add file; quiet git -C "$1" commit -m "$2"; }
+
+quiet lucent/tools/git-hooks/install
+echo mine > starch/unrelated; git -C starch add unrelated
+commit lucent second
+is "the pin follows a commit"     "$(git -C lucent rev-parse main)" "$(pin)"
+is "lucent is pushed"             "$(git -C lucent rev-parse main)" "$(pushed lucent)"
+is "starch is pushed"             "$(git -C starch rev-parse main)" "$(pushed starch)"
+is "only the pin is committed"    lucent "$(git -C starch show --format= --name-only main)"
+is "what was staged stays staged" "A  unrelated" "$(git -C starch status --short)"
+
+git -C lucent switch -qc 2026-12
+before="$(pin)$(pushed lucent)$(pushed starch)"
+commit lucent "a patch"
+is "a release branch moves nothing" "$before" "$(pin)$(pushed lucent)$(pushed starch)"
+is "nor is it pushed" main "$(git -C lucent.git branch --format='%(refname:short)')"
+
+quiet git -C lucent worktree add ../worktree main
+quiet worktree/tools/git-hooks/install
+commit worktree "from a worktree"
+is "the pin follows a worktree"   "$(git -C worktree rev-parse main)" "$(pin)"
+is "starch is pushed from one"    "$(git -C starch rev-parse main)" "$(pushed starch)"
+is "the worktree is clean"        "" "$(git -C worktree status --short)"
+
+mkdir elsewhere
+quiet git -C lucent worktree remove ../worktree
+quiet git -C lucent worktree add ../elsewhere/main main
+before="$(pin)$(pushed lucent)$(pushed starch)"
+commit elsewhere/main "no starch beside it"
+is "without a starch nothing is pushed" "$before" "$(pin)$(pushed lucent)$(pushed starch)"
+
+quiet git -C lucent worktree remove ../elsewhere/main
+quiet git -C lucent worktree add ../worktree main
+git -C starch switch -qc other
+before="$(pin)$(pushed starch)"
+commit worktree "starch is elsewhere"
+is "starch off main is left alone" "$before" "$(pin)$(pushed starch)"
+
+[[ $failed -eq 0 ]] && echo "git hooks: all as expected"
+exit "$failed"

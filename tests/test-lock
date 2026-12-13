@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# lock.sh against stand-ins for hyprlock and hyprctl. $T/locked holds Hyprland's
+# answer to "hyprctl locked"; anything but true or false is printed as an error.
+# shellcheck disable=SC2016,SC2329  # the stubs expand these; check calls the functions
+set -u
+
+for tool in flock pgrep; do
+    command -v "$tool" >/dev/null || { echo "skipped: no $tool"; exit 0; }
+done
+
+LOCK="$(cd "$(dirname "$0")/.." && pwd)/config/hypr/scripts/lock.sh"
+ROOT="$(mktemp -d)"
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$ROOT"' EXIT
+fails=0
+export T
+
+check() {   # check NAME COMMAND...
+    local name="$1"; shift
+    if "$@"; then echo "ok    $name"; else echo "FAIL  $name"; fails=1; fi
+}
+
+# A fresh session: a scratch runtime directory, a "compositor" and the stubs.
+# Each hyprlock runs the next line of $T/plan; with none left it unlocks.
+setup() {
+    T="$ROOT/$1"
+    mkdir -p "$T/bin" "$T/run/hypr/test" "$T/config/hypr"
+    printf 'general {\n}\n' > "$T/config/hypr/hyprlock.conf"
+    echo false > "$T/locked"; : > "$T/plan"; : > "$T/starts"; : > "$T/asked"
+    sleep 300 & compositor=$!
+    echo "$compositor" > "$T/run/hypr/test/hyprland.lock"
+
+    cat > "$T/bin/hyprlock" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$T/starts"
+[[ -e /proc/self/fd/9 ]] && touch "$T/flock-inherited"
+n=$(wc -l < "$T/starts")
+plan=$(sed -n "${n}p" "$T/plan")
+eval "${plan:-echo false > '$T/locked'}"
+STUB
+    cat > "$T/bin/hyprctl" <<'STUB'
+#!/usr/bin/env bash
+echo >> "$T/asked"
+cat "$T/locked"
+STUB
+    printf '#!/bin/sh\necho "${VIRT:-none}"\n' > "$T/bin/systemd-detect-virt"
+    printf '#!/bin/sh\nexit 0\n' > "$T/bin/logger"
+    printf '#!/bin/sh\n[ -e "$T/by-hand" ]\n' > "$T/bin/pgrep"
+    chmod +x "$T"/bin/*
+}
+
+lock() {
+    PATH="$T/bin:$PATH" XDG_RUNTIME_DIR="$T/run" XDG_CONFIG_HOME="$T/config" \
+        HYPRLAND_INSTANCE_SIGNATURE=test timeout 20 bash "$LOCK" "$@"
+}
+starts() { wc -l < "$T/starts"; }
+started() { [[ $(starts) -eq $1 ]]; }
+until_true() { for _ in $(seq 100); do "$@" && return 0; sleep 0.05; done; return 1; }
+
+setup unlock
+lock --grace 5
+check "a normal unlock ends the script" test $? -eq 0
+check "a normal unlock does not lock again" started 1
+check "the flock is not inherited" test ! -e "$T/flock-inherited"
+
+setup crash
+echo "echo true > '$T/locked'; exit 134" > "$T/plan"
+lock --grace 5
+check "a crash while locked starts hyprlock again" started 2
+check "the first hyprlock gets the arguments" test "$(sed -n 1p "$T/starts")" = "--grace 5"
+check "the restarted one does not" test -z "$(sed -n 2p "$T/starts")"
+
+setup hiccup
+echo "echo \"Couldn't read (6)\" > '$T/locked'; (sleep 2; echo true > '$T/locked') & exit 134" > "$T/plan"
+lock
+check "hyprctl failing, then answering, starts hyprlock again" started 2
+
+setup late-unlock
+echo "echo true > '$T/locked'; (sleep 0.2; echo false > '$T/locked') & exit 0" > "$T/plan"
+lock
+check "an unlock handled just after hyprlock exits is not undone" started 1
+
+setup gone
+echo "echo 'no answer' > '$T/locked'; kill $compositor; exit 1" > "$T/plan"
+lock
+check "the compositor going away ends the script" test $? -eq 1
+check "and starts nothing more" started 1
+
+setup fading
+# The first hyprlock has unlocked the session and is still fading out.
+echo "echo false > '$T/locked'; sleep 1.5" > "$T/plan"
+lock & first=$!
+until_true started 1
+lock
+check "a request during hyprlock's exit locks again" started 2
+wait "$first"
+
+setup busy
+echo "echo true > '$T/locked'; sleep 2; echo false > '$T/locked'" > "$T/plan"
+lock & first=$!
+until_true grep -q true "$T/locked"
+lock
+check "a request while locked ends at once" test $? -eq 0
+check "and the first hyprlock is still the only one" started 1
+kill -0 "$first" 2>/dev/null
+check "while it is still running" test $? -eq 0
+wait "$first"
+check "unlocking afterwards does not lock again" started 1
+
+setup by-hand
+touch "$T/by-hand"; echo true > "$T/locked"
+lock
+check "a hyprlock started by hand is left alone" started 0
+
+setup dead-lock
+echo true > "$T/locked"
+lock
+check "a locked session with no hyprlock gets one" started 1
+
+setup vmware
+VIRT=vmware lock
+check "VMware gets the CPU screencopy config" grep -q -- "-c $T/run/hyprlock-vmware.conf" "$T/starts"
+check "with screencopy_mode in it" grep -q "screencopy_mode = 1" "$T/run/hyprlock-vmware.conf"
+
+exit "$fails"

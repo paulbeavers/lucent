@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# install.sh --dry-run on made-up machines: Arch, Fedora and Ubuntu, with fake
+# package managers, hardware and /etc. Checks what each machine would get, and
+# that a dry run writes nothing. `--print NAME` shows one machine's full output.
+set -euo pipefail
+
+REPO="${LUCENT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
+bwrap --ro-bind / / true 2>/dev/null || { echo "skipped: bubblewrap is missing or may not run here"; exit 0; }
+W="$(mktemp -d)"
+trap 'rm -rf "$W"' EXIT
+mkdir "$W/bin"
+
+stub() { printf '#!/bin/bash\n%s\n' "$2" > "$W/bin/$1"; chmod +x "$W/bin/$1"; }
+# Nothing is installed but what the machine's `installed` file lists.
+has='has() { grep -qxF -- "$1" /machine/installed; }'
+stub uname 'cat /machine/arch'
+stub sudo 'echo "SUDO CALLED: $*"; exit 99'
+stub systemd-detect-virt 'cat /machine/virt; [[ $(cat /machine/virt) != none ]]'
+stub lspci 'exit 1'
+stub fc-list 'exit 0'
+stub systemctl 'case "$1" in is-enabled) grep -qxF -- "${@: -1}" /machine/enabled ;;
+    get-default) cat /machine/target ;; *) echo "SYSTEMCTL $*"; exit 99 ;; esac'
+stub pacman "$has"'
+case "$1" in -Qq) [[ $# -gt 1 ]] || { cat /machine/installed; exit; }; has "$2" ;;
+    -T) has "$2" ;; -Sg*) exit 1 ;; *) echo "PACMAN $*"; exit 99 ;; esac'
+stub rpm "$has"'
+case "$*" in *--qf*) has hyprland && printf 0.57 ;; *) has "${@: -1}" ;; esac'
+stub dnf 'case "$*" in *"%{version}"*) echo 0.57 ;;
+    repoquery*) for p; do [[ $p == -* || $p == repoquery || $p == *%* ]] || echo "$p"; done ;; *) exit 99 ;; esac'
+stub dpkg-query "$has"'
+case "$*" in *Status-Status*) sed "s/^/installed /;s/\$/ /" /machine/installed ;;
+    *Version*) has "${@: -1}" && echo 1.0 ;; *) exit 1 ;; esac'
+stub dpkg 'exit 0'
+stub apt-get 'exit 99'
+stub apt-cache '[[ ${@: -1} == quickshell ]] && v="(none)" || v=0.57-1; echo "  Candidate: $v"'
+
+# machine NAME OS ARCH VIRT: an empty machine. The caller adds to it.
+machine() {
+    M="$W/$1"; mkdir -p "$M"/{etc/pacman.d,etc/systemd/system,sys/class/drm,sys/bus/pci/devices,home}
+    echo "$3" > "$M/arch"; echo "$4" > "$M/virt"; echo graphical.target > "$M/target"
+    touch "$M/installed" "$M/enabled"
+    echo "tester:x:1000:1000::/home/tester:/bin/bash" > "$M/etc/passwd"
+    case "$2" in
+        arch)   printf 'NAME="Arch Linux"\nID=arch\n' ;;
+        fedora) printf 'NAME="Fedora Linux"\nID=fedora\n' ;;
+        ubuntu) printf 'NAME="Ubuntu"\nID=ubuntu\nID_LIKE=debian\nUBUNTU_CODENAME=resolute\n' ;;
+    esac > "$M/etc/os-release"
+    [[ $2 != ubuntu ]] || { mkdir -p "$M/etc/apt/sources.list.d"; echo "Components: main universe" > "$M/etc/apt/sources.list.d/ubuntu.sources"; }
+    printf '[options]\n#Color\n' > "$M/etc/pacman.conf"
+}
+# card N VENDOR DEVICE [DRIVER]
+card() {
+    local d="$M/sys/class/drm/card$1/device"
+    mkdir -p "$d"; echo "$2" > "$d/vendor"; echo "$3" > "$d/device"
+    [[ -z ${4:-} ]] || ln -s "/sys/bus/pci/drivers/$4" "$d/driver"
+}
+pci() {
+    local d="$M/sys/bus/pci/devices/$1"
+    mkdir -p "$d"; echo "$2" > "$d/vendor"; echo "$3" > "$d/device"; echo "$4" > "$d/class"
+}
+display() {
+    local d="$M/sys/class/drm/$1"
+    mkdir -p "$d"; echo connected > "$d/status"; printf '%s\n' "${@:2}" > "$d/modes"
+}
+run() {
+    local name="$1"; shift
+    bwrap --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+        --dev /dev --proc /proc --tmpfs /tmp --unshare-net \
+        --unshare-user --uid 1000 --gid 1000 \
+        --ro-bind "$W/$name" /machine --ro-bind "$W/$name/etc" /etc --ro-bind "$W/$name/sys" /sys \
+        --bind "$W/$name/home" /home/tester --ro-bind "$REPO" /lucent --ro-bind "$W/bin" /stubs \
+        --symlink /lucent/install.sh /tmp/link --chdir / \
+        --clearenv --setenv HOME /home/tester --setenv PATH /stubs:/usr/bin "${BWRAP[@]}" \
+        bash "$SCRIPT" --dry-run "$@" 2>&1
+}
+BWRAP=()
+SCRIPT=/lucent/install.sh
+
+failed=0
+fail() { echo "FAIL $name: $1"; failed=1; }
+# dry NAME [option...]: run it, and keep the output for has and hasnt.
+dry() {
+    name="$*"
+    out="$(run "$@")" || fail "install.sh stopped: $(tail -3 <<<"$out")"
+    grep -q 'dry run: nothing was changed' <<<"$out" || fail "did not reach the end"
+    ! grep -qE 'SUDO CALLED|Error:|unbound variable|command not found' <<<"$out" || fail "$(grep -E 'SUDO CALLED|Error:|unbound|not found' <<<"$out")"
+    [[ -z "$(find "$W/$1/home" -mindepth 1)" ]] || fail "wrote into the home directory"
+    installs="$(grep -E '^    \[dry-run\] sudo (pacman -S |dnf install|env .*apt-get install)' <<<"$out" || true) "
+}
+has()   { grep -qE -- "$1" <<<"$out" || fail "expected: $1"; }
+hasnt() { ! grep -qE -- "$1" <<<"$out" || fail "did not expect: $1"; }
+gets()  { local p; for p; do [[ $installs == *" $p "* ]] || fail "does not install $p"; done; }
+skips() { local p; for p; do [[ $installs != *" $p "* ]] || fail "installs $p"; done; }
+
+machine arch arch x86_64 none;         card 0 0x1002 0x731f; display card0-DP-1 3840x2160; display card0-DP-2 2560x1440
+machine arch-vm arch aarch64 vmware;   card 0 0x15ad 0x0406
+machine macbook arch x86_64 none;      card 0 0x8086 0x0d26; card 1 0x10de 0x0fe9 nouveau
+pci 0 0x14e4 0x43a0 0x028000;          pci 1 0x14e4 0x16bc 0x080501
+machine turing arch x86_64 none;       card 0 0x8086 0x3e9b; card 1 0x10de 0x1f91 nouveau
+echo linux > "$M/installed";           pci 0 0x14e4 0x1686 0x020000
+machine mixed arch x86_64 none;        card 0 0x10de 0x2684 nouveau; card 1 0x10de 0x1d01 nouveau
+machine legacy-driver arch x86_64 none; card 0 0x10de 0x1b80 nvidia
+printf '%s\n' NVIDIA-MODULE nvidia-580xx-dkms nvidia-utils > "$M/installed"
+machine own-sddm arch x86_64 none;     card 0 0x1002 0x731f
+ln -s /usr/lib/systemd/system/sddm.service "$M/etc/systemd/system/display-manager.service"; echo sddm.service > "$M/enabled"
+machine fedora fedora x86_64 none;     card 0 0x8086 0x9a49; card 1 0x10de 0x2684 nouveau
+echo multi-user.target > "$M/target"
+machine own-greetd fedora aarch64 none
+mkdir -p "$M/etc/greetd"; echo 'command = "gtkgreet"' > "$M/etc/greetd/config.toml"
+ln -s /usr/lib/systemd/system/greetd.service "$M/etc/systemd/system/display-manager.service"; echo greetd.service > "$M/enabled"
+machine ubuntu ubuntu x86_64 none;     card 0 0x8086 0x0412; pci 0 0x14e4 0x43a0 0x028000
+machine ubuntu-stock-greetd ubuntu x86_64 none; card 0 0x1002 0x731f
+mkdir -p "$M/etc/greetd"; echo 'command = "agreety --cmd /bin/sh"' > "$M/etc/greetd/config.toml"
+ln -s /usr/lib/systemd/system/greetd.service "$M/etc/systemd/system/display-manager.service"; echo greetd.service > "$M/enabled"
+
+if [[ ${1:-} == --print ]]; then run "${@:2}"; exit; fi
+
+dry arch
+gets hyprland sddm vulkan-radeon
+skips nvidia-utils vulkan-intel broadcom-wl-dkms
+has 'GPU: +amd'
+has 'set up|enable sddm.service'
+hasnt 'pacman -Rn'
+
+dry arch --gaming
+gets lib32-mesa lib32-vulkan-radeon steam
+
+dry arch-vm
+gets vulkan-virtio vulkan-swrast
+has 'Option \(ALT\) leading'
+
+# Haswell and Kepler: no iHD and no NVIDIA driver. The card reader is not wireless.
+dry macbook
+gets libva-intel-driver broadcom-wl-dkms
+skips intel-media-driver nvidia-open-dkms nvidia-utils
+has 'gpu.lua for intel-old nouveau'
+has 'stays on the kernel.s nouveau'
+
+dry turing --gaming
+gets intel-media-driver nvidia-open-dkms linux-headers lib32-nvidia-utils
+has 'gpu.lua for intel nvidia'
+has 'no Broadcom card'
+
+# One card that the open driver cannot run keeps the whole machine on nouveau.
+dry mixed
+skips nvidia-open-dkms nvidia-utils
+has 'gpu.lua for nouveau'
+
+dry legacy-driver
+skips nvidia-open-dkms nvidia-utils
+has 'gpu.lua for nvidia'
+hasnt 'nouveau'
+
+dry own-sddm
+has 'keeping sddm.service'
+skips sddm
+hasnt '10-lucent.conf'
+dry own-sddm --login-manager
+has 'would write /etc/sddm.conf.d/10-lucent.conf'
+hasnt 'disable sddm'
+
+dry fedora
+gets hyprland greetd
+skips nvidia-utils
+has 'set-default graphical.target'
+has 'akmod-nvidia'
+
+dry own-greetd
+has 'keeping greetd.service'
+hasnt 'would write /etc/greetd'
+dry own-greetd --login-manager
+has 'would write /etc/greetd/config.toml'
+
+dry ubuntu
+gets broadcom-sta-dkms i965-va-driver greetd
+skips quickshell
+has 'would build and install quickshell'
+
+dry ubuntu-stock-greetd
+has 'would write /etc/greetd/config.toml'
+
+for opt in --configs-only --packages-only --force-packages "--aur --no-bluetooth" --no-login-manager; do
+    # shellcheck disable=SC2086
+    dry arch $opt
+done
+
+# As starch runs it: root in a chroot, from a copy that lost its execute bits.
+mkdir "$W/stripped"
+cp -R "$REPO"/{install.sh,lib,config,defaults,lucent-config,sddm,wallpapers,RELEASE} "$W/stripped/"
+find "$W/stripped" -type f -exec chmod a-x {} +
+BWRAP=(--uid 0 --gid 0 --ro-bind "$W/stripped" /stripped --setenv XDG_CONFIG_HOME /root/elsewhere)
+SCRIPT=/stripped/install.sh
+dry arch-vm --for-user tester
+has 'would write /home/tester/.config/hypr/keys.lua'
+SCRIPT=/lucent/install.sh
+
+BWRAP=()
+SCRIPT=/tmp/link
+dry arch
+SCRIPT=/lucent/install.sh
+
+# Options that have to be refused, with a reason.
+refused() {
+    name="${*:2}"
+    if out="$(run arch "${@:2}")"; then fail "was accepted"; fi
+    has "$1"
+}
+refused 'needs the name' --for-user
+refused 'does not work with' --for-user tester --aur
+
+[[ $failed -eq 0 ]] && echo "install.sh --dry-run: all machines as expected"
+exit "$failed"

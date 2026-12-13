@@ -1,8 +1,5 @@
-// The time; click for the full date and seconds. Hover for a month's calendar
-// with ISO week numbers, and scroll over it to page through the months.
-// Calendar colours: month mauve, weekdays peach, weeks sapphire, today red
-// and underlined. They are looked up in Theme.palette each time the tooltip
-// is built, so they follow a theme switch with nothing in theme.sh for them.
+// The time; click for the full date and seconds. Hover for a month's calendar with
+// week numbers, and scroll over it to page through the months.
 
 import QtQuick
 import Quickshell
@@ -10,7 +7,6 @@ import Quickshell
 Pill {
     id: clock
 
-    // The panel has room for the date, and its clock is the only one.
     property bool withDate: Settings.panelMode
     property bool full: false
     property int monthOffset: 0
@@ -75,9 +71,8 @@ Pill {
         let day = 1 - lead;
         while (day <= days) {
             html += "<tr>";
-            // The row's fourth day, which is ISO's own rule when weeks start
-            // on Monday (the week holding Thursday), and keeps a Sunday-first
-            // row from being named after the week its Sunday ends.
+            // The row's fourth day: ISO's rule when weeks start on Monday, and
+            // right for a Sunday-first row too.
             const weekOf = new Date(year, month, day + 3);
             for (let i = 0; i < 7; i++, day++) {
                 if (day < 1 || day > days) {

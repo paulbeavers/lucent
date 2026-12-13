@@ -1,11 +1,7 @@
 --------------------------------------------------------------------------------
 --  Window, layer and workspace rules
 --
---  hl.window_rule({ name, match = {...}, <effects> }). Every rule takes a name,
---  which is what a returned handle's :set_enabled(false) refers to — the old
---  syntax had no equivalent.
---
---  Match values are still regexes. Find a window's class/title with:
+--  Match values are regexes. Find a window's class and title with:
 --      hyprctl clients
 --------------------------------------------------------------------------------
 
@@ -54,7 +50,6 @@ hl.window_rule({
     float = true, size = { 1280, 720 }, center = true,
 })
 
--- Picture-in-picture: float, pin above everything, park it bottom-right.
 hl.window_rule({
     name  = "pip",
     match = { title = "^(Picture-in-Picture)$" },
@@ -98,15 +93,13 @@ hl.window_rule({
 })
 
 -- ── transparency ────────────────────────────────────────────────────────────
--- Terminals and the file manager look good slightly see-through on a dark
--- theme; keep it narrow. A light window over a dark wallpaper only turns grey,
--- so under a light theme they are opaque, as macOS's are.
+-- A light window over a dark wallpaper turns grey, so these are opaque under a
+-- light theme.
 local has_colors, colors = pcall(require, "colors")
 local light = has_colors and colors.mode == "light"
--- A rule's opacity multiplies the one in theme.lua. Once lucent-config has set
--- that (opacity.lua exists), these step aside so every window matches the
--- sliders and 100% is solid. foot also draws its own background translucent,
--- which force_rgbx ignores.
+-- A rule's opacity multiplies theme.lua's. Once lucent-config has set that
+-- (opacity.lua exists) these step aside, so that 100% on its sliders is solid.
+-- foot also draws its own background translucent, which force_rgbx ignores.
 local has_opacity, chosen = pcall(require, "opacity")
 chosen = has_opacity and type(chosen) == "table"
 local plain = light or chosen
@@ -116,34 +109,23 @@ if chosen then
     hl.window_rule({ name = "solid-foot", match = { class = "^(foot)$" }, force_rgbx = true })
 end
 
--- Never make video or images translucent — it ruins them. `override` sets the
--- opacity rather than multiplying theme.lua's, which would still show through.
+-- `override` sets the opacity rather than multiplying theme.lua's.
 hl.window_rule({ name = "opacity-media", match = { class = "^(mpv|imv)$" }, opacity = "1.0 override 1.0 override" })
 
--- Nor the settings app: it is where the opacity is set, so it has to stay
--- readable whatever the sliders say.
+-- Where the opacity is set, so it stays readable whatever the sliders say.
 hl.window_rule({ name = "opacity-settings", match = { class = "^(dev\\.lucent\\.config)$" }, opacity = "1.0 override 1.0 override" })
 
 -- ── privacy ─────────────────────────────────────────────────────────────────
--- Blank these out in screen shares rather than leaking them.
+-- Blank in screen shares. Each app has a different class per package and for
+-- Wayland and XWayland.
 hl.window_rule({
     name  = "password-managers",
-    match = { class = "^(1Password|Bitwarden|KeePassXC)$" },
+    match = { class = "^(1[Pp]assword|com\\.onepassword\\.OnePassword|[Bb]itwarden"
+        .. "|com\\.bitwarden\\.desktop|KeePassXC|org\\.keepassxc\\.KeePassXC)$" },
     no_screen_share = true, float = true, center = true,
 })
 
--- ── helper terminals ────────────────────────────────────────────────────────
--- For a terminal opened as a floating helper: terminal.sh --class floating-term.
-hl.window_rule({
-    name  = "floating-term",
-    match = { class = "^(floating-term)$" },
-    float = true, size = { 1100, 700 }, center = true,
-})
-
--- The settings app. Floated and centred, but otherwise an ordinary window: the
--- border, the rounding and the shadow are the ones every other window gets, so
--- it is obvious which window has focus. The app draws no frame of its own and
--- lets the compositor round its corners.
+-- ── the settings app ────────────────────────────────────────────────────────
 hl.window_rule({
     name  = "lucent-config",
     match = { class = "^(dev\\.lucent\\.config)$" },
@@ -151,8 +133,6 @@ hl.window_rule({
 })
 
 -- ── layer rules ─────────────────────────────────────────────────────────────
--- Layers are the shell surfaces: the bar, the launcher, notifications.
--- The bar and panel, and the floating dock (config/lucent-shell).
 hl.layer_rule({ name = "blur-bar",     match = { namespace = "^(lucent-bar)$" },    blur = true, ignore_alpha = 0.2 })
 hl.layer_rule({ name = "blur-dock",    match = { namespace = "^(lucent-dock)$" },   blur = true, ignore_alpha = 0.2 })
 hl.layer_rule({ name = "blur-wofi",    match = { namespace = "^(wofi)$" },          blur = true, ignore_alpha = 0.3 })
@@ -165,12 +145,10 @@ for i = 1, 5 do
     hl.workspace_rule({ workspace = tostring(i), persistent = true })
 end
 
--- The scratchpad gets a bit of breathing room.
 hl.workspace_rule({ workspace = "special:magic", gaps_out = 60 })
 
--- ...and a terminal when it opens empty. This was the rule's on_created_empty,
--- which 0.57 deprecates in favour of this event; the workspace rule on the
--- exec puts the terminal there even if focus has moved on before it maps.
+-- A terminal when the scratchpad opens empty. The rule on the exec puts it there
+-- even if focus has moved on before it maps.
 hl.on("workspace.created", function(ws)
     if ws.name == "special:magic" and ws.is_empty then
         hl.exec_cmd(p.terminal, { workspace = ws.name })

@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
-# Wallpaper picker — SUPER + W. Uses wofi so it matches the launcher.
-#
-# Offers two sources: your own images in ~/Pictures/wallpapers, and the
-# wallpapers Hyprland ships in /usr/share/hypr (wall0-2). The system ones are
-# read in place rather than copied — they are 13-27MB each, and an update to
-# the hyprland package brings in whatever it ships next. That path is Arch's
-# packaging; elsewhere they may not be there at all (Ubuntu splits them into
-# hyprland-backgrounds), and then the picker offers only your own.
+# Wallpaper picker — SUPER + W. Offers ~/Pictures/wallpapers and the ones
+# Hyprland ships in /usr/share/hypr, where the distribution has them.
 #
 #     wallpaper.sh              open the picker
 #     wallpaper.sh --set <path> apply one image directly
@@ -14,24 +8,17 @@
 #     wallpaper.sh --restore    re-apply the recorded choice (every login)
 #     wallpaper.sh --no-reload  record the choice but do not put it on screen
 #
-# The choice is recorded in ~/.config/hypr/.active-wallpaper, and hyprlock.conf
-# is rewritten from it so the lock screen matches. hyprlock.conf is a file the
-# installer syncs and .active-wallpaper is not, so the installer runs
-# `--no-reload --restore` after the sync to put your pick back on the lock
-# screen. autostart.lua runs --restore at every login to draw it.
-#
-# The wallpaper itself is drawn by swaybg, which takes the image as an argument
-# — no daemon, no socket, nothing to wait for. It replaced hyprpaper, whose
-# apply is an IPC call that answers "ok" whether or not it painted anything,
-# and which on install media never answered at all.
+# The choice is recorded in ~/.config/hypr/.active-wallpaper and written into
+# hyprlock.conf, for the lock screen. install.sh syncs hyprlock.conf, so it runs
+# `--no-reload --restore` afterwards.
 set -euo pipefail
 
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
 WALLPAPER_DIR="${WALLPAPER_DIR:-$HOME/Pictures/wallpapers}"
-# Arch's path for Hyprland's own wallpapers; absent is fine (see above).
 SYSTEM_DIR="${SYSTEM_WALLPAPER_DIR:-/usr/share/hypr}"
 HYPRLOCK_CONF="${HYPRLOCK_CONF:-$CFG/hypr/hyprlock.conf}"
 ACTIVE_FILE="${ACTIVE_WALLPAPER_FILE:-$CFG/hypr/.active-wallpaper}"
+LOG="${WALLPAPER_LOG:-${XDG_RUNTIME_DIR:-$HOME/.cache}/lucent-wallpaper.log}"
 LIVE=1
 
 note() { command -v notify-send >/dev/null && notify-send -a Wallpaper "$@" || true; }
@@ -45,9 +32,7 @@ die() {
 FILES=()   # absolute paths
 LABELS=()  # what the menu shows, one per path, unique
 
-# Both sources, NUL-safe throughout so spaces and other awkward characters in a
-# filename survive. Labels are prefixed for the system set, which keeps them
-# unique even if you happen to have your own wall0.png.
+# The prefix on the system set keeps labels unique beside your own wall0.png.
 collect() {
     local f
     FILES=(); LABELS=()
@@ -63,8 +48,7 @@ collect() {
         )
     fi
 
-    # Only wall*.png — /usr/share/hypr also holds lockdead*.png, which are the
-    # "you died" lock screens, not wallpapers.
+    # Not its lockdead*.png, which Hyprland shows when the lock screen dies.
     if [[ -d $SYSTEM_DIR ]]; then
         while IFS= read -r -d '' f; do
             FILES+=("$f"); LABELS+=("Hyprland — ${f##*/}")
@@ -78,81 +62,53 @@ collect() {
         || die "no images in $WALLPAPER_DIR or $SYSTEM_DIR"
 }
 
-# Record the choice, then put it on screen with swaybg.
+# Drawn first: an image swaybg cannot show must not be what the next login uses.
 apply() {
     local img="$1"
     [[ -f $img ]] || die "no such image: $img"
+    if [[ $LIVE -eq 1 ]]; then draw "$img"; fi
     persist_lock "$img"
     mkdir -p "${ACTIVE_FILE%/*}"
     printf '%s\n' "$img" > "$ACTIVE_FILE"
+}
 
-    # Recording it is the part that must always happen. Putting it on screen is
-    # skipped under --no-reload, and during an install there is no session to
-    # put it on.
-    [[ $LIVE -eq 1 ]] || return 0
+# A wallpaper that does not appear leaves no other trace.
+log() { printf '%s %s\n' "$(date +%T)" "$1" 2>/dev/null >> "$LOG" || true; }
 
-    # swaybg takes the image as an argument, so there is no daemon protocol, no
-    # socket to appear and nothing to race. That is the whole reason it is here.
-    # hyprpaper's apply is an hyprctl call that returns "ok" whether or not it
-    # has a surface to paint on, and 0.8.4 offers no way to ask what it is
-    # showing — so three rounds of timeout tuning could not tell a lost race
-    # from a call that succeeded and drew nothing. On the medium it never
-    # answered at all: "did not answer in 10s", then "would not accept", after
-    # twenty seconds of waiting, on every boot.
-    #
-    # Changing the wallpaper means replacing the process. Start the new one
-    # before killing the old so the bare compositor never shows between them.
-    local log="${WALLPAPER_LOG:-/tmp/wallpaper.log}" old new
-
-    # Say so plainly when the package is missing. `install.sh --configs-only`
-    # deploys this script without touching packages, so a machine configured
-    # that way gets the swaybg version of it while still having hyprpaper
-    # installed — and "nothing happens when I change the wallpaper" is a
-    # miserable way to find that out.
-    if ! command -v swaybg >/dev/null 2>&1; then
-        printf '%s swaybg is not installed; cannot draw %s\n' "$(date +%T)" "$img" >> "$log" 2>/dev/null
+# swaybg takes the image as an argument, so changing it means a new process. The
+# old one goes last, so that the bare compositor never shows between them.
+draw() {
+    local img="$1" old new
+    if ! command -v swaybg >/dev/null; then
+        log "swaybg is not installed; cannot draw $img"
         die "swaybg is not installed — install it, or re-run install.sh"
     fi
 
-    # || true is load-bearing. pgrep exits 1 when nothing matches, which is
-    # every boot, and under `set -euo pipefail` that status passes through the
-    # pipe to the assignment and kills the script — before swaybg is started
-    # and before anything is logged. The symptom was a desktop with no
-    # wallpaper, no swaybg, and an empty /tmp/wallpaper.log: the one file meant
-    # to explain a missing wallpaper could not be written because the failure
-    # happened first.
-    old="$(pgrep -x swaybg 2>/dev/null | tr '\n' ' ' || true)"
-
-    # No --output: swaybg applies to every output when none is named, which is
-    # what we want and one fewer thing to quote.
+    # pgrep fails when there is none, which is every login.
+    mapfile -t old < <(pgrep -u "$UID" -x swaybg || true)
     swaybg --image "$img" --mode fill >/dev/null 2>&1 &
     new=$!
 
-    # Long enough to have failed. swaybg exits on an unreadable image, and a
-    # dead one looks exactly like a working one if nobody checks.
+    # Long enough for it to have given up on an unreadable image.
     sleep 0.5
     if ! kill -0 "$new" 2>/dev/null; then
-        printf '%s swaybg exited immediately for %s\n' "$(date +%T)" "$img" >> "$log" 2>/dev/null
+        log "swaybg exited immediately for $img"
         die "swaybg would not display $img"
     fi
-
-    if [[ -n ${old// /} ]]; then
-        kill $old 2>/dev/null || true
-    fi
-    printf '%s swaybg pid %s showing %s\n' "$(date +%T)" "$new" "$img" >> "$log" 2>/dev/null
-    return 0
+    if [[ ${#old[@]} -gt 0 ]]; then kill "${old[@]}" 2>/dev/null || true; fi
+    log "swaybg pid $new showing $img"
 }
 
-# Keep the lock screen on the same image. Only the `path` inside hyprlock's
-# background block is touched; everything else is left alone.
+# The `path` in hyprlock's background block. Its config needs "#" doubled, and
+# the name goes through the environment because awk -v interprets backslashes.
 persist_lock() {
-    local img="$1" tmp
+    local tmp
     [[ -w $HYPRLOCK_CONF ]] || return 0
-    tmp="$(mktemp "${HYPRLOCK_CONF}.XXXXXX")" || return 0
-    if awk -v img="$img" '
+    tmp="$(mktemp "${HYPRLOCK_CONF}.XXXXXX")"
+    if IMG="${1//\#/##}" awk '
         /^background[[:space:]]*\{/ { inbg = 1 }
         inbg && /^[[:space:]]*path[[:space:]]*=/ {
-            print "    path = " img; next
+            print "    path = " ENVIRON["IMG"]; next
         }
         inbg && /^\}/ { inbg = 0 }
         { print }
@@ -183,14 +139,11 @@ case "${1:-}" in
         ;;
     "")
         collect
-        # swaybg has no IPC to ask, and the recorded choice is what it was
-        # started from, so the file is the answer.
         current="$(cat "$ACTIVE_FILE" 2>/dev/null || true)"
         choice="$(printf '%s\n' "${LABELS[@]}" \
             | wofi --dmenu --prompt "Wallpaper${current:+ (${current##*/})}" \
                    --width 520 --height 420 --cache-file /dev/null --insensitive)" || exit 0
         [[ -n $choice ]] || exit 0
-        # Labels are unique, so the first match is the right one.
         for i in "${!LABELS[@]}"; do
             if [[ ${LABELS[i]} == "$choice" ]]; then apply "${FILES[i]}"; exit 0; fi
         done

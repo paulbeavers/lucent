@@ -1,15 +1,12 @@
-// The dock in dock style: its own slab, floating 6px off the screen edge and
-// reserving its height, so windows tile beside it rather than under it.
-// Hidden (SUPER+D) means unmapped, which gives that space back.
+// The dock in dock style: its own slab, 6px off the screen edge and reserving its
+// height. Hidden (SUPER+D) means unmapped, which gives that space back.
 //
-// Auto-hide (Settings.autohide) reserves nothing: windows take the whole
-// screen, and the slab sits off the edge until the pointer reaches it. The
-// window then spans the edge, so the pointer can come at it anywhere along
-// it, and its input region (mask) is only a strip at the edge while the slab
-// is away, so the windows underneath still get their clicks. Once out, the
-// region is the slab and the space down to the edge, plus the strip, so a
-// pointer resting on the edge beside the slab keeps it out rather than
-// flickering it.
+// Auto-hide (Settings.autohide) reserves nothing, and the slab slides off the
+// edge. The window stays mapped along the whole edge, so its input region (mask)
+// is only a strip there while the slab is away: windows underneath keep their
+// clicks. The strip stays in the region once the slab is out, or a pointer
+// resting on the edge beside it would hide it, reach the strip, and show it again
+// for ever.
 
 import QtQuick
 import Quickshell
@@ -91,6 +88,7 @@ PanelWindow {
                 id: row
                 anchors.centerIn: parent
                 screen: win.screen
+                maxWidth: win.screen ? win.screen.width - 2 * win.gap - 16 : Infinity
             }
         }
     }

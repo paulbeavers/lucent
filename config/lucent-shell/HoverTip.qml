@@ -1,9 +1,5 @@
-// A tooltip for whatever item it is placed in: shown half a second after
-// `hovered` turns true, gone the moment it turns false.
-//
-// It opens outside the bar, just past the edge away from the screen's edge,
-// rather than against the item: anchored to the item, a tip in the 58px panel
-// would sit over the panel itself.
+// A tooltip for the item it is placed in. It opens past the bar's edge rather than
+// against the item, or it would cover the panel.
 
 import QtQuick
 import Quickshell
@@ -13,6 +9,7 @@ Item {
 
     property Item target: parent
     property string text: ""
+    // Only for text made here: it is drawn as HTML.
     property bool rich: false
     property bool hovered: false
     // Which way it opens: below a bar at the top, above one at the bottom.
@@ -69,13 +66,11 @@ Item {
                 border.width: 1
                 border.color: Theme.c("surface0")
 
-                Text {
+                Label {
                     id: label
                     anchors.centerIn: parent
                     text: tip.text
                     textFormat: tip.rich ? Text.RichText : Text.PlainText
-                    color: Theme.c("text")
-                    font.family: Theme.font
                     font.pixelSize: 13
                 }
             }

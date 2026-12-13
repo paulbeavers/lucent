@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""The files lucent-config writes: they parse, and they read back as written."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SCRATCH = tempfile.TemporaryDirectory()
+os.environ["XDG_CONFIG_HOME"] = SCRATCH.name
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(REPO / "lucent-config"))
+
+from lucentconfig import generate, monitors, paths, readback  # noqa: E402
+
+LUA = shutil.which("luajit") or shutil.which("lua")
+
+# Enough of Hyprland's API to run a generated module, printing what it sets.
+RUN = """
+local function show(value, path)
+    if type(value) ~= "table" then print(path .. "=" .. tostring(value)) return end
+    for k, v in pairs(value) do show(v, path .. "." .. k) end
+end
+hl = { config = function(t) show(t, "") end, monitor = function(t) show(t, t.output) end }
+show(dofile(arg[1]) or {}, "")
+"""
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        paths.HYPR.mkdir(parents=True, exist_ok=True)
+        for path in paths.HYPR.iterdir():
+            path.unlink()
+
+    def load(self, text):
+        """The generated Lua, run: a set of "path=value" lines."""
+        if not LUA:
+            self.skipTest("no luajit or lua")
+        path = Path(SCRATCH.name, "module.lua")
+        path.write_text(text)
+        out = subprocess.run([LUA, "-", path], input=RUN, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr + text)
+        return set(out.stdout.splitlines())
+
+    SETTINGS = {"input": {
+        "kb_layout": "us", "kb_options": 'a"b\\c', "repeat_delay": 400,
+        "sensitivity": -0.2, "numlock_by_default": True,
+        "touchpad": {"natural_scroll": False, "tap_to_click": True},
+    }}
+
+    def test_settings_load(self):
+        loaded = self.load(generate.settings_lua(self.SETTINGS))
+        self.assertIn(".input.touchpad.tap_to_click=true", loaded)
+        self.assertIn('.input.kb_options=a"b\\c', loaded)
+        self.assertEqual(len(loaded), 7)
+
+    def test_settings_read_back(self):
+        paths.SETTINGS_LUA.write_text(generate.settings_lua(self.SETTINGS))
+        self.assertEqual(readback.settings(), self.SETTINGS)
+
+    def test_settings_with_hyphens_read_back(self):
+        text = generate.settings_lua(self.SETTINGS).replace("tap_to_click", "tap-to-click")
+        paths.SETTINGS_LUA.write_text(text)
+        self.assertEqual(readback.settings(), self.SETTINGS)
+
+    def test_settings_absent(self):
+        self.assertEqual(readback.settings(), {})
+
+    def test_a_name_lua_refuses_is_refused(self):
+        with self.assertRaises(ValueError):
+            generate.settings_lua({"input": {"tap-to-click": True}})
+
+    def test_keys(self):
+        for mod in ("SUPER", "ALT"):
+            text = generate.keys_lua(mod)
+            paths.KEYS_LUA.write_text(text)
+            self.assertEqual(self.load(text), {f".mod={mod}"})
+            self.assertEqual(readback.modifier(), mod)
+
+    def test_opacity_keeps_what_was_not_chosen_out(self):
+        text = generate.opacity_lua({"active": 0.9})
+        paths.OPACITY_LUA.write_text(text)
+        self.assertEqual(self.load(text), {".active=0.9"})
+        self.assertEqual(readback.opacity(), {"active": 0.9})
+
+    def test_new_monitors_file_loads(self):
+        out = monitors.Output.read({"name": "DP-1", "width": 3840, "height": 2160,
+                                    "refreshRate": 60, "scale": 1, "x": 0, "y": 0})
+        change = monitors.Change((3840, 2160), 60.0, 1.5)
+        loaded = self.load(monitors.rewrite("", [out], {"DP-1": change}))
+        self.assertIn("DP-1.scale=1.5", loaded)
+        self.assertIn(".mode=preferred", loaded)
+
+    def test_idle_read_back(self):
+        for times in ((120, 180, 300, 600), (None, 450, None, 60), (None,) * 4):
+            wanted = dict(zip(("dim", "blank", "lock", "suspend"), times))
+            paths.HYPRIDLE_CONF.write_text(generate.hypridle_conf(**wanted))
+            self.assertEqual(readback.hypridle_timeouts(), wanted)
+
+    def test_idle_agrees_with_the_default(self):
+        def settings(text):
+            lines = [re.sub(r"\s*=\s*", " = ", line.strip()) for line in text.splitlines()]
+            return [line for line in lines if line and not line.startswith("#")]
+
+        default = (REPO / "defaults/hypr/hypridle.conf").read_text()
+        self.assertEqual(settings(generate.hypridle_conf(120, 180, 300, 600)),
+                         settings(default))
+
+    def test_backup_is_the_hand_written_file(self):
+        path = paths.HYPRIDLE_CONF
+        path.write_text("by hand\n")
+        for seconds in (60, 120):
+            generate.write(path, generate.hypridle_conf(seconds, None, None, None))
+        self.assertEqual(path.with_name("hypridle.conf.bak").read_text(), "by hand\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

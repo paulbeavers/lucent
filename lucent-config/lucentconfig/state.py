@@ -1,22 +1,11 @@
-"""What the user chose, as opposed to what the system currently is.
-
-Most of this app reads its values back out of the thing that holds them — the
-compositor, hypridle.conf, gsettings — because that is the only honest answer
-to "what is this machine doing". A few settings have nowhere like that to live:
-"show this at login" is a preference about the app itself, and no other file
-has an opinion about it.
-
-One small JSON file, read and written whole. It is not a cache of the other
-settings and must not become one; anything that can be read back from the
-system should be.
-"""
+"""The choices that are about this app itself. Anything that can be read back
+from the system is, and must not be copied here."""
 
 import json
 
 from . import paths
 
 DEFAULTS = {
-    # First login shows it; the welcome page offers to stop that.
     "show_at_login": True,
 }
 
@@ -34,10 +23,10 @@ def load() -> dict:
 
 
 def get(key):
-    return load().get(key, DEFAULTS.get(key))
+    return load()[key]
 
 
-def set(key, value) -> None:  # noqa: A001 — reads better than set_value here
+def set(key, value) -> None:  # noqa: A001
     values = load()
     values[key] = value
     paths.STATE.parent.mkdir(parents=True, exist_ok=True)
@@ -48,4 +37,4 @@ def set(key, value) -> None:  # noqa: A001 — reads better than set_value here
         paths.OLD_STATE.unlink(missing_ok=True)
         paths.OLD_STATE.parent.rmdir()
     except OSError:
-        pass  # not empty, or never existed — either way, not ours to force
+        pass  # not empty, or never there

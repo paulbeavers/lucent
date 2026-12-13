@@ -2,20 +2,12 @@ pragma Singleton
 
 // Hyprland: the windows, the submap, and the dispatches.
 //
-// lucent's Hyprland is configured in Lua, which evaluates everything after
-// `dispatch` as Lua, so every request here is an hl.dsp call, sent through
-// hyprctl as the scripts send theirs. Quickshell 0.3's own Hyprland.dispatch
-// knows about Lua configs; 0.2.1 (Fedora 44's) does not, and this works on
-// both.
+// Dispatches go through hyprctl, in Lua: Quickshell 0.2.1's Hyprland.dispatch
+// does not know about Lua configs.
 //
 // The windows are `hyprctl -j clients`, read again after window and workspace
-// events, never on a timer, and not while the dock's menu is open or an icon
-// is being dragged (holdRefresh): rebuilding the dock's buttons would pull the
-// menu, or the icon, out from under the pointer.
-//
-// Minimized windows are the ones on special:minimized (minimize.lua); they
-// are kept apart from `clients`, which leaves out every special workspace.
-// Which workspace each monitor shows comes from Quickshell's own tracking.
+// events, never on a timer, and not while the dock's menu is open or an icon is
+// being dragged (holdRefresh), which would take them from under the pointer.
 
 import QtQuick
 import Quickshell
@@ -28,16 +20,20 @@ Singleton {
     property var clients: []      // mapped, outside special workspaces, oldest first
     property var minimized: []    // on special:minimized, most recently focused first
     readonly property string minimizedWorkspace: "special:minimized"
-    property string activeAddress: ""
+    property string activeAddress: ""   // "" with no window focused
+    property var urgent: ({})           // address → true, until it has focus
     property string submap: ""
     property bool holdRefresh: false
     property bool stale: false
 
     readonly property var events: [
         "openwindow", "closewindow", "activewindowv2", "movewindowv2",
-        "windowtitlev2", "urgent", "workspacev2", "createworkspacev2",
-        "destroyworkspacev2", "moveworkspacev2", "focusedmonv2"
+        "workspacev2", "createworkspacev2", "destroyworkspacev2",
+        "moveworkspacev2", "focusedmonv2"
     ]
+
+    // The windows have been read again: clients and minimized together.
+    signal refreshed()
 
     onHoldRefreshChanged: if (!holdRefresh && stale) refreshTimer.restart()
 
@@ -49,7 +45,7 @@ Singleton {
         Quickshell.execDetached(["hyprctl", "dispatch", lua]);
     }
 
-    // Several dispatches, run in order: separate processes would race.
+    // In order: separate processes would race.
     function dispatchAll(luas) {
         Quickshell.execDetached(["hyprctl", "--batch",
             luas.map(l => "dispatch " + l).join(" ; ")]);
@@ -64,12 +60,8 @@ Singleton {
             + ", follow = false, window = " + windowSelector(address) + " })");
     }
 
-    // Back to `workspaceId`, the one in front of the dock, then focused. A
-    // silent move: a plain one out of a special workspace closes whatever
-    // special workspace that monitor shows (see minimize.lua). A named
-    // workspace, or a screen Quickshell has no monitor for, has no positive
-    // id; "e+0" is the one in front of you on the focused monitor, which is
-    // where the click was.
+    // A silent move, then focus: see minimize.lua. A named workspace has no
+    // positive id; "e+0" is the one in front of you.
     function restoreWindow(address, workspaceId) {
         const target = workspaceId > 0 ? String(workspaceId) : luaString("e+0");
         dispatchAll([
@@ -80,11 +72,11 @@ Singleton {
     }
 
     function focusWindow(address) {
-        dispatch("hl.dsp.focus({ window = " + luaString("address:" + address) + " })");
+        dispatch("hl.dsp.focus({ window = " + windowSelector(address) + " })");
     }
 
     function closeWindow(address) {
-        dispatch("hl.dsp.window.close({ window = " + luaString("address:" + address) + " })");
+        dispatch("hl.dsp.window.close({ window = " + windowSelector(address) + " })");
     }
 
     function focusWorkspace(n) {
@@ -105,12 +97,23 @@ Singleton {
     }
 
     function hasUrgent(workspaceId) {
-        return clients.some(w => (w.workspace || {}).id === workspaceId && w.urgent);
+        return clients.some(w => (w.workspace || {}).id === workspaceId && urgent[w.address]);
     }
 
     function activeWorkspaceOn(screen) {
         const m = screen ? Hyprland.monitorFor(screen) : null;
         return m && m.activeWorkspace ? m.activeWorkspace.id : -1;
+    }
+
+    // focusHistoryID 0 is not the same thing: the last window keeps it on an
+    // empty workspace, where nothing has focus.
+    function setActive(address) {
+        activeAddress = address;
+        if (urgent[address]) {
+            const next = Object.assign({}, urgent);
+            delete next[address];
+            urgent = next;
+        }
     }
 
     function refresh() {
@@ -131,11 +134,11 @@ Singleton {
         command: ["hyprctl", "-j", "clients"]
         stdout: StdioCollector {
             onStreamFinished: {
-                let list = [];
+                let list;
                 try {
                     list = JSON.parse(text);
                 } catch (e) {
-                    list = [];
+                    return;     // Hyprland did not answer: keep what there was
                 }
                 const named = w => String((w.workspace || {}).name || "");
                 const real = w => w.mapped !== false && (w.class || w.initialClass);
@@ -143,8 +146,7 @@ Singleton {
                 hypr.minimized = list
                     .filter(w => real(w) && named(w) === hypr.minimizedWorkspace)
                     .sort((a, b) => (a.focusHistoryID ?? 1e9) - (b.focusHistoryID ?? 1e9));
-                const active = list.find(w => w.focusHistoryID === 0);
-                hypr.activeAddress = active ? active.address : "";
+                hypr.refreshed();
             }
         }
         onExited: {
@@ -163,12 +165,39 @@ Singleton {
         onTriggered: hypr.refresh()
     }
 
+    // Some programs animate their title, and only the dock's menu and tooltips
+    // show one.
+    Timer {
+        id: titleTimer
+        interval: 1000
+        onTriggered: hypr.refresh()
+    }
+
+    // The window that had focus before there were events to say so.
+    Process {
+        running: true
+        command: ["hyprctl", "-j", "activewindow"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const address = /"address": "(0x[0-9a-f]+)"/.exec(text);
+                if (address && hypr.activeAddress === "")
+                    hypr.setActive(address[1]);
+            }
+        }
+    }
+
     Connections {
         target: Hyprland
         function onRawEvent(event) {
             if (event.name === "submap")
                 hypr.submap = event.data;
-            else if (hypr.events.indexOf(event.name) >= 0)
+            else if (event.name === "urgent")
+                hypr.urgent = Object.assign({ ["0x" + event.data]: true }, hypr.urgent);
+            else if (event.name === "windowtitlev2")
+                titleTimer.start();
+            if (event.name === "activewindowv2")
+                hypr.setActive(event.data ? "0x" + event.data : "");
+            if (hypr.events.indexOf(event.name) >= 0)
                 refreshTimer.restart();
         }
     }

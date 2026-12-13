@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Runs every executable test-* beside this file, and fails if any of them does.
+# Each works in a scratch directory and touches nothing of yours.
+set -u
+cd "$(dirname "$0")" || exit 1
+
+failed=()
+for test in ./test-*; do
+    [[ -x $test ]] || continue
+    echo "== ${test#./}"
+    "$test" || failed+=("${test#./}")
+done
+
+if [[ ${#failed[@]} -gt 0 ]]; then
+    echo "failed: ${failed[*]}" >&2
+    exit 1
+fi
+echo "all passed"

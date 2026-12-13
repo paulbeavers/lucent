@@ -1,13 +1,9 @@
-// Panel style, the default: one strip across the screen edge holding the
-// workspaces with the dock right after them, and the status modules with the
-// date and time at the other end. It is all one window, so the dock needs no
-// surface or exclusive zone of its own here.
+// Panel style: one strip across the screen edge, in one window. The workspaces and
+// the dock are at one end, the status modules and the clock at the other.
 //
-// Auto-hide (Settings.autohide) takes the whole strip off the edge, since the
-// dock is part of it, and reserves nothing; it comes back when the pointer
-// reaches the edge. While it is away the input region (mask) is a strip at the
-// edge, so the windows underneath keep their clicks, and the background is on
-// the content rather than the window so nothing is left drawn there.
+// Auto-hide (Settings.autohide) takes the whole strip off the edge; see
+// DockWindow for the input region. The background is on the content rather than
+// the window, so that nothing is left drawn at the edge.
 
 import QtQuick
 import Quickshell
@@ -70,7 +66,7 @@ PanelWindow {
                 NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
             }
 
-            // A 1px border on whichever side faces the desktop.
+            // A border on the side that faces the desktop.
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -88,8 +84,6 @@ PanelWindow {
                 Submap { anchors.verticalCenter: parent.verticalCenter }
             }
 
-            // The dock follows the workspaces, rather than sitting in the middle:
-            // the apps are next to where the eye already is on that side.
             DockRow {
                 id: dockRow
                 screen: panel.screen
@@ -97,9 +91,11 @@ PanelWindow {
                 anchors.leftMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 visible: !Settings.dockHidden
+                maxWidth: statusRow.x - x - 12
             }
 
             Row {
+                id: statusRow
                 anchors.right: parent.right
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter

@@ -5,10 +5,8 @@
 #     clipboard.sh paste
 #     clipboard.sh --print    name the shortcut that would be sent, and exit
 #
-# Hyprland grabs SUPER+C/V before the focused app ever sees them, so the bind
-# has to hand the app the shortcut it actually understands. That is not the
-# same everywhere: in a terminal Ctrl+C is SIGINT, and copy/paste are
-# Ctrl+Shift+C/V. So the class of the focused window decides which one is sent.
+# Hyprland takes SUPER+C/V before the focused app sees them, so this sends the
+# app its own shortcut: Ctrl+C is SIGINT in a terminal, which uses Ctrl+Shift+C/V.
 set -euo pipefail
 
 # Matched case-insensitively against the window class, as full-string globs.
@@ -20,7 +18,7 @@ is_terminal() {
     while IFS= read -r pat; do
         pat="${pat//[[:space:]]/}"
         [[ -n $pat ]] || continue
-        # shellcheck disable=SC2053  -- the glob on the right is the point.
+        # shellcheck disable=SC2053  # the right side is a glob
         [[ $class == $pat ]] && return 0
     done < <(tr '|' '\n' <<<"$TERMINALS")
     return 1
@@ -45,8 +43,5 @@ class="$(hyprctl activewindow -j 2>/dev/null | jq -r '.class // ""')"
 # No focused window means nothing to send to.
 [[ -n $class ]] || exit 0
 
-# Lua, not the legacy `dispatch sendshortcut MOD, key, window`: with a Lua
-# config Hyprland parses everything after `dispatch` as Lua, and the old form
-# is a syntax error that fails without a word. Leaving `window` out means the
-# focused window, which is what we want.
+# Without `window` it goes to the focused one.
 hyprctl dispatch "hl.dsp.send_shortcut({ mods = '$(shortcut_for "$class")', key = '$key' })" >/dev/null

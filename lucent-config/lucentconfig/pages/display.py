@@ -1,240 +1,132 @@
-"""Display — resolution, refresh rate and scale, per connected output.
-
-The scale menu is the point of this page. Hyprland accepts any number and then
-quietly snaps it to the nearest one that divides the resolution into whole
-pixels, so a config can say 1.5 while the session runs at 1.6 and nothing
-anywhere says so. Here the menu contains only the values that survive that
-test, which means what you pick is what you get.
-"""
+"""Display — resolution, refresh rate and scale, per connected output."""
 
 import os
 
-from .. import generate, hypr, paths, scales
+from gi.repository import Gtk
+
+from .. import generate, hypr, monitors, paths, scales
 from ..widgets import Page, Row, dropdown
 
 
 def build(window):
     page = Page("Display", "Resolution, refresh rate and scale for each screen.")
 
-    monitors = hypr.monitors()
-    if not monitors:
+    outputs = [monitors.Output.read(m) for m in hypr.monitors()]
+    if not outputs:
         page.note(
             "No compositor answered, so there is nothing to read. Start "
             "Hyprland and reopen lucent-config."
         )
         return page
 
-    state = [_MonitorState(m) for m in monitors]
+    controls = []
 
-    for st in state:
-        card = page.section(st.title)
-        if st.disabled:
-            # Listed so it is not a surprise in monitors.lua, but not offered:
-            # the file keeps it disabled, and turning it back on is
-            # nwg-displays' job or a hand edit, not this page's.
+    def restage():
+        changes = {c.out.name: c.chosen() for c in controls if c.chosen() != c.applied}
+        if not changes:
+            window.unstage("display")
+            return
+        what = ", ".join(
+            "{} → {}×{} at {}".format(name, *change.resolution, scales.label(change.scale))
+            for name, change in changes.items())
+        window.stage("display", lambda: _apply(changes), what, done=applied)
+
+    def applied():
+        for control in controls:
+            control.applied = control.chosen()
+
+    for out in outputs:
+        title = f"{out.name} — {out.description}" if out.description else out.name
+        card = page.section(title)
+        if out.disabled:
             card.add(Row("Turned off", None,
-                         "This output is disabled, and applying keeps it that "
-                         "way."))
-            continue
-        st.attach(card, window, state)
+                         "nwg-displays can turn it back on."))
+        else:
+            controls.append(_Controls(out, card, restage))
 
     page.note(
-        "Applying rewrites hypr/monitors.lua and reloads Hyprland. The previous "
-        "file is kept as monitors.lua.bak. Rotation and disabled outputs are "
-        "carried over; anything else set by hand in that file, such as "
-        "mirroring, bit depth or VRR, is not."
+        "Applying changes the mode, scale and position of these screens in "
+        "hypr/monitors.lua and reloads Hyprland. Screens that sit side by "
+        "side or above each other are kept touching. Everything else in that "
+        "file stays, including screens that are not connected now."
     )
     return page
 
 
-class _MonitorState:
-    """The three dropdowns for one output, and the value each currently holds.
+class _Controls:
+    """The three menus for one output. They depend on each other: a resolution
+    has its own refresh rates and its own legal scales."""
 
-    Kept as an object because the menus depend on each other: changing
-    resolution changes which refresh rates exist and which scales are legal, so
-    the other two have to be rebuilt rather than left showing impossible
-    options.
-    """
+    def __init__(self, out, card, on_change):
+        self.out = out
+        self.on_change = on_change
+        self.resolution = out.resolution
+        self.refresh = out.refresh
+        self.scale = out.scale
+        self.applied = self.chosen()
 
-    def __init__(self, monitor):
-        self.name = monitor.get("name", "?")
-        self.description = monitor.get("description", "")
-        self.width = int(monitor.get("width") or 0)
-        self.height = int(monitor.get("height") or 0)
-        self.refresh = float(monitor.get("refreshRate") or 60.0)
-        self.scale = float(monitor.get("scale") or 1.0)
-        self.position = "{}x{}".format(monitor.get("x", 0), monitor.get("y", 0))
-        # Not offered here, but carried across a rewrite: monitors.lua is
-        # written whole, and leaving these out turned a rotated screen upright
-        # and a disabled one back on.
-        self.transform = int(monitor.get("transform") or 0)
-        self.disabled = bool(monitor.get("disabled"))
-        self.modes = _parse_modes(monitor.get("availableModes") or [])
+        self.resolutions = sorted(
+            out.modes, key=lambda size: (size[0] * size[1], size), reverse=True)
+        card.add(Row("Resolution", dropdown(
+            [f"{w} × {h}" for w, h in self.resolutions],
+            self.resolutions.index(self.resolution), self._on_resolution)))
+        self.rate_row = card.add(Row("Refresh rate", self._rate_menu()))
+        self.scale_row = card.add(Row(
+            "Scale", self._scale_menu(),
+            "Only scales that divide the resolution into whole pixels."))
 
-        if not self.modes:
-            self.modes = {(self.width, self.height): [self.refresh]}
+    def chosen(self):
+        return monitors.Change(self.resolution, self.refresh, self.scale)
 
-        self.resolution = (self.width, self.height)
+    def _rate_menu(self):
+        rates = self.out.modes[self.resolution]
 
-    @property
-    def title(self):
-        if self.description:
-            return f"{self.name} — {self.description}"
-        return self.name
+        def choose(index):
+            self.refresh = rates[index]
+            self.on_change()
 
-    # ── ui ───────────────────────────────────────────────────────────────────
-    def attach(self, card, window, all_state):
-        self.window = window
-        self.all_state = all_state
+        return dropdown([f"{rate:g} Hz" for rate in rates],
+                        rates.index(self.refresh), choose)
 
-        resolutions = sorted(self.modes, key=lambda r: (r[0] * r[1], r), reverse=True)
-        self.resolutions = resolutions
+    def _scale_menu(self):
+        options = scales.menu(*self.resolution, self.scale)
 
-        self.res_dd = dropdown(
-            [f"{w} × {h}" for w, h in resolutions],
-            selected=_index(resolutions, self.resolution),
-            on_change=self._on_resolution,
-        )
-        card.add(Row("Resolution", self.res_dd))
+        def choose(index):
+            self.scale = options[index]
+            self.on_change()
 
-        self.rate_row = Row("Refresh rate", self._rate_dropdown())
-        card.add(self.rate_row)
+        return dropdown([scales.label(scale) for scale in options],
+                        options.index(self.scale), choose)
 
-        self.scale_row = Row(
-            "Scale",
-            self._scale_dropdown(),
-            subtitle=self._scale_note(),
-        )
-        card.add(self.scale_row)
-
-    def _rate_dropdown(self):
-        self.rates = self.modes[self.resolution]
-        return dropdown(
-            [f"{r:g} Hz" for r in self.rates],
-            selected=_index(self.rates, _nearest(self.refresh, self.rates)),
-            on_change=self._on_rate,
-        )
-
-    def _scale_dropdown(self):
-        w, h = self.resolution
-        self.scale_options = scales.legal(w, h) or [1.0]
-        self.scale = scales.nearest(self.scale, self.scale_options)
-        return dropdown(
-            [scales.label(s) for s in self.scale_options],
-            selected=_index(self.scale_options, self.scale),
-            on_change=self._on_scale,
-        )
-
-    def _scale_note(self):
-        n = len(self.scale_options)
-        w, h = self.resolution
-        if n <= 2:
-            return (
-                f"{w}×{h} divides evenly at only {n} scale"
-                f"{'' if n == 1 else 's'} — everything else would be snapped."
-            )
-        return f"{n} scales divide {w}×{h} into whole pixels."
-
-    # ── edits ────────────────────────────────────────────────────────────────
     def _on_resolution(self, index):
-        if not 0 <= index < len(self.resolutions):
-            return
-        chosen = self.resolutions[index]
-        if chosen == self.resolution:
-            return
-        self.resolution = chosen
-
-        # The other two menus were built for the old resolution.
-        self.rate_row.control = self._rate_dropdown()
-        _replace_control(self.rate_row)
-        self.scale_row.control = self._scale_dropdown()
-        _replace_control(self.scale_row)
-
-        self._stage()
-
-    def _on_rate(self, index):
-        if 0 <= index < len(self.rates):
-            self.refresh = self.rates[index]
-            self._stage()
-
-    def _on_scale(self, index):
-        if 0 <= index < len(self.scale_options):
-            self.scale = self.scale_options[index]
-            self._stage()
-
-    def _stage(self):
-        w, h = self.resolution
-        self.window.stage(
-            f"display:{self.name}",
-            _writer(self.all_state),
-            f"{self.name} → {w}×{h} at {scales.label(self.scale)}",
-        )
-
-    def entry(self):
-        if self.disabled:
-            return {"output": self.name, "disabled": True}
-        w, h = self.resolution
-        return {
-            "output": self.name,
-            "mode": f"{w}x{h}@{self.refresh:.2f}",
-            "position": self.position,
-            "scale": generate.scale_str(self.scale),
-            "transform": self.transform,
-        }
+        self.resolution = self.resolutions[index]
+        self.refresh = scales.nearest(self.refresh, self.out.modes[self.resolution])
+        self.scale = scales.nearest(self.scale, scales.legal(*self.resolution))
+        _replace_control(self.rate_row, self._rate_menu())
+        _replace_control(self.scale_row, self._scale_menu())
+        self.on_change()
 
 
-def _writer(all_state):
-    def apply():
-        generate.write(
-            paths.MONITORS_LUA,
-            generate.monitors_lua([st.entry() for st in all_state]),
-        )
-        hypr.reload()
-        # Hyprland leaves floating windows where they were when the logical
-        # size shrinks, so going from 100% to 200% put this window past the
-        # right-hand edge — and the Settings bind only re-presents the existing
-        # window, so the app looked like it would no longer open.
-        hypr.center_window(os.getpid())
-
-    return apply
+def _replace_control(row, control):
+    row.remove(row.control)
+    row.control = control
+    control.set_valign(Gtk.Align.CENTER)
+    row.append(control)
 
 
-def _replace_control(row):
-    """Swap a row's control for a freshly built one."""
-    from gi.repository import Gtk
-
-    last = row.get_last_child()
-    if last is not None:
-        row.remove(last)
-    row.control.set_valign(Gtk.Align.CENTER)
-    row.append(row.control)
-
-
-def _parse_modes(modes):
-    """"5120x2160@120.00Hz" strings into {(w, h): [rates]}, deduplicated."""
-    out = {}
-    for text in modes:
-        try:
-            size, _, rate = text.partition("@")
-            w, _, h = size.partition("x")
-            key = (int(w), int(h))
-            value = round(float(rate.rstrip("Hz")), 2)
-        except (ValueError, AttributeError):
-            continue
-        out.setdefault(key, [])
-        if value not in out[key]:
-            out[key].append(value)
-    for rates in out.values():
-        rates.sort(reverse=True)
-    return out
-
-
-def _index(items, value):
+def _apply(changes):
+    # Asked again: screens may have come, gone or moved since the page was drawn.
+    outputs = [monitors.Output.read(m) for m in hypr.monitors()]
+    gone = changes.keys() - {out.name for out in outputs}
+    if gone:
+        raise RuntimeError(f"{', '.join(sorted(gone))} is not connected any more")
     try:
-        return items.index(value)
-    except ValueError:
-        return 0
-
-
-def _nearest(value, options):
-    return min(options, key=lambda o: abs(o - value)) if options else value
+        text = paths.MONITORS_LUA.read_text()
+    except FileNotFoundError:
+        text = ""
+    generate.write(paths.MONITORS_LUA, monitors.rewrite(text, outputs, changes))
+    try:
+        hypr.reload()
+    finally:
+        # A desktop that got smaller can leave this window outside it.
+        hypr.center_window(os.getpid())

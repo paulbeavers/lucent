@@ -1,25 +1,23 @@
 #!/bin/sh
-# The bar's system figures, one per line, for Sys.qml to parse. Run every few
-# seconds; everything here is a read of /proc or /sys, so it costs nothing.
+# The system's figures, for Sys.qml to parse: /proc/stat, /proc/meminfo and
+# /proc/net/dev as they are, then what has to be looked for under /sys.
 #
-#     cpu <the cpu line of /proc/stat, without the label>
-#     mem <MemTotal kB> <MemAvailable kB>
-#     temp <millidegrees>              the CPU's; absent when it has no sensor
-#     bat <capacity> <status>          absent on a machine with no battery
-#     ac <0|1>                         absent with no mains supply
+#     temp <millidegrees>     the CPU's; absent when it has no sensor
+#     bat <percent> <status>  absent on a machine with no battery
+#     ac <0|1>                absent with no mains supply
 set -u
-read -r _ rest < /proc/stat && echo "cpu $rest"
-awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { print "mem", t, a }' /proc/meminfo
-# The CPU's own sensor. Neither list is in a fixed order, and thermal_zone0 can
-# be the battery or the wireless card, so both are searched by name: the CPU
-# drivers in hwmon first, where the first input is the whole package, then the
-# thermal zones, the firmware's (acpitz) last. No match prints nothing, rather
-# than some other part's temperature.
+
+cat /proc/stat /proc/meminfo /proc/net/dev
+
+# Neither list is in a fixed order, and thermal_zone0 can be the battery or the
+# wireless card, so both are searched by name: the CPU drivers in hwmon, where
+# temp1 is the whole package, then the thermal zones, the firmware's (acpitz)
+# last. No match prints nothing, rather than some other part's temperature.
 cpu_temp() {
     for d in /sys/class/hwmon/hwmon*; do
         read -r name 2>/dev/null < "$d/name" || continue
         case "$name" in coretemp|k10temp|zenpower|cpu_thermal) ;; *) continue ;; esac
-        for t in "$d"/temp*_input; do
+        for t in "$d"/temp1_input "$d"/temp*_input; do
             read -r v 2>/dev/null < "$t" && echo "temp $v" && return
         done
     done
@@ -33,12 +31,20 @@ cpu_temp() {
     done
 }
 cpu_temp
+
 for d in /sys/class/power_supply/*; do
-    [ -r "$d/type" ] || continue
-    case "$(cat "$d/type")" in
+    read -r type 2>/dev/null < "$d/type" || continue
+    # A wireless mouse or headset has a battery here too, with this scope.
+    scope=System
+    read -r scope 2>/dev/null < "$d/scope"
+    [ "$scope" = Device ] && continue
+    case "$type" in
         Battery)
-            [ -r "$d/capacity" ] && echo "bat $(cat "$d/capacity") $(cat "$d/status" 2>/dev/null)" ;;
+            read -r capacity 2>/dev/null < "$d/capacity" || continue
+            status=Unknown
+            read -r status 2>/dev/null < "$d/status"
+            echo "bat $capacity $status" ;;
         Mains)
-            echo "ac $(cat "$d/online" 2>/dev/null || echo 0)" ;;
+            read -r online 2>/dev/null < "$d/online" && echo "ac $online" ;;
     esac
 done

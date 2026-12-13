@@ -1,28 +1,11 @@
-"""About — versions, and where everything this app writes actually lives.
-
-The second half matters more than the first. Every other page ends by saying
-"applying rewrites such-and-such a file"; this is the one place that lists them
-together, so it is possible to see at a glance what lucent-config owns and what
-it will never touch.
-"""
+"""About — versions, and every file this app writes."""
 
 import platform
-import subprocess
 
-from .. import __version__, hypr, paths, readback
-from ..widgets import Page, Row
 from gi.repository import Gtk
 
-
-def _version(command, args=("--version",)):
-    try:
-        out = subprocess.run(
-            [command, *args], capture_output=True, text=True, timeout=5
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return "not installed"
-    text = (out.stdout or out.stderr).strip().splitlines()
-    return text[0] if text else "unknown"
+from .. import __version__, hypr, paths, proc, readback
+from ..widgets import Page, Row
 
 
 def _value(text, dim=False):
@@ -38,17 +21,18 @@ def build(window):
     card = page.section("Versions")
     card.add(Row("lucent", _value(__version__)))
     card.add(Row("Hyprland", _value(_hyprland_version())))
-    # The bar and the dock are Quickshell, which install.sh requires.
-    card.add(Row("Quickshell", _value(_version("qs"))))
+    card.add(Row("Quickshell", _value(_quickshell_version())))
     card.add(Row("GTK", _value("%d.%d.%d" % (
         Gtk.get_major_version(), Gtk.get_minor_version(), Gtk.get_micro_version()))))
     card.add(Row("Kernel", _value(platform.release())))
 
     card = page.section("Files it writes")
     card.add(Row("Display", _value(_short(paths.MONITORS_LUA), dim=True),
-                 "Rewritten whole. Previous version kept as .bak."))
+                 "Mode, scale and position are changed and the rest is kept. "
+                 "The version from before the first change is kept as .bak."))
     card.add(Row("Idle", _value(_short(paths.HYPRIDLE_CONF), dim=True),
-                 "Rewritten whole. Previous version kept as .bak."))
+                 "Rewritten whole. The version from before the first change is "
+                 "kept as .bak."))
     card.add(Row("Input", _value(_short(paths.SETTINGS_LUA), dim=True),
                  "Loaded after the rest of the config, so it wins. Delete it "
                  "to go back to the defaults."))
@@ -77,7 +61,7 @@ def build(window):
     card = page.section("Files it never touches")
     for name in ("hyprland.lua", "input.lua", "theme.lua", "keybinds.lua",
                  "rules.lua", "autostart.lua", "env.lua", "floatall.lua",
-                 "programs.lua"):
+                 "minimize.lua", "programs.lua"):
         card.add(Row(name, _value("hand-written", dim=True)))
     for name in ("keyboard.lua", "gpu.lua"):
         card.add(Row(name, _value("written by install.sh", dim=True)))
@@ -98,10 +82,15 @@ def _short(path):
 
 
 def _hyprland_version():
-    if not hypr.available():
-        return "not running"
     try:
-        first = hypr._run(["version"]).strip().splitlines()[0]
-    except Exception:
-        return "unknown"
+        first = hypr.version().splitlines()[0]
+    except hypr.NotRunning:
+        return "not running"
     return first.replace("Hyprland ", "").split(" built")[0]
+
+
+def _quickshell_version():
+    try:
+        return proc.run(["qs", "--version"]).strip().splitlines()[0]
+    except proc.Failed:
+        return "not installed"

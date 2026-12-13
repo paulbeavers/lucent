@@ -3,9 +3,8 @@
 #
 #     terminal.sh [--class NAME] [-e] [COMMAND [ARGS...]]
 #
-# foot. --class sets the window class the rules match on; foot calls it
-# --app-id. -e is accepted for callers that pass it, and dropped: foot takes the
-# command as its remaining arguments.
+# foot calls a window class --app-id, and takes the command as its remaining
+# arguments, so -e is accepted and dropped.
 set -u
 
 args=()

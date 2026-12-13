@@ -1,9 +1,4 @@
-"""Welcome — the page the desktop opens on first login.
-
-It exists to do two things and then get out of the way: say what this app is,
-and offer to stop appearing. A first-run screen that cannot be dismissed
-permanently is a nuisance rather than a welcome.
-"""
+"""Welcome — what the desktop opens at login, until it is turned off here."""
 
 from gi.repository import Gtk
 
@@ -65,9 +60,6 @@ def build(window):
 
 
 def _set_show_at_login(value):
-    # Written immediately rather than staged with the rest. The footer's Apply
-    # is about changing the machine; this is about whether a window opens, and
-    # making someone press Apply to dismiss a greeter is the opposite of the
-    # point.
+    # At once, not staged: nobody should have to press Apply to dismiss this.
     state.set("show_at_login", bool(value))
 

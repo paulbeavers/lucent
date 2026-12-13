@@ -100,7 +100,6 @@ if have checkupdates; then
         0)  text="none waiting" ;;
         *)  text="$count waiting" ;;
     esac
-    # Offline for a while: say how old the count is.
     [ -n "$count" ] && [ $((now - checked)) -gt 86400 ] && text="$text $(ago "$checked")"
     say "$level" "Updates" "$text$last"
     [ $((now - checked)) -gt 3600 ] && echo stale

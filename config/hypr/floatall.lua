@@ -1,46 +1,22 @@
 --------------------------------------------------------------------------------
 --  Floating workspaces — SUPER + SHIFT + V
 --
---  Each workspace is tiled or floating, and the key switches the one in
---  front of you. Floating means every window on it floats, and so does every
---  window that opens there or is moved there, so that workspace behaves like
---  a stacking desktop while the others tile. Switching it back tiles them.
+--  Each workspace is tiled or floating, and the key switches the one in front
+--  of you. On a floating one every window floats, new ones and ones moved there
+--  included. A window that follows onto a tiled workspace tiles again.
 --
---  Only the windows this module floated go back. A file dialog, pavucontrol
---  or picture-in-picture float because rules.lua says so, and they stay
---  floating on a tiled workspace. Those windows are recognised by a tag,
---  `floatall`, rather than a list kept here: a reload builds a fresh Lua
---  state, and a list would be forgotten, leaving windows floated before the
---  reload floating for good. The tag lives on the window. `hyprctl clients`
---  shows it.
+--  Only windows this module floated go back to tiling, never the dialogs
+--  rules.lua floats. They are told apart by a tag on the window, `floatall`,
+--  because a list here would be lost on the first reload. For the same reason
+--  new windows are caught on window.open and not with a window_rule: by then
+--  the rules have run, and w.floating says whether one of them floated it.
 --
---  A window follows the workspace it is on. Moved onto a floating one it
---  floats; moved onto a tiled one it tiles, if this module was what floated
---  it. Special workspaces (the scratchpad, minimized windows) change nothing. Hyprland emits window.move_to_workspace from inside the layout's own
---  move, so the float or tile waits for a one-shot timer rather than
---  re-entering the layout from its callback.
+--  Which workspaces float is ~/.config/lucent/float-workspaces, one name per
+--  line. An older marker, float-all, reads as workspaces 1 to 10 until the
+--  first change replaces it. Nothing is migrated on load, because
+--  tools/keymap-dump.lua loads this module too.
 --
---  Hyprland draws no title bars, so a floating window moves with the modifier
---  and a left-drag (right-drag resizes), or by its border. The notification
---  says so.
---
---  New windows are caught on window.open, after the rules have run, so the
---  window's own floating flag says whether a rule floated it. A window_rule
---  could not tell: it would float and tag every window, dialogs included,
---  and tiling the workspace would then tile the dialogs too.
---
---  Which workspaces float is a file, ~/.config/lucent/float-workspaces, one
---  workspace name per line, read on every window.open, so it survives a
---  reload and the next login. Before this was per workspace, one marker,
---  ~/.config/lucent/float-all, floated every workspace. While it is the only
---  record it reads as workspaces 1 to 10, the ones the keys reach; the first
---  change writes the new file and removes it. Nothing is migrated on load:
---  tools/keymap-dump.lua loads this module, and must not rewrite anyone's
---  settings.
---
---  lucent-config's Windows page sets it through `hyprctl repl`, calling
---  set_workspaces() on this same module: require() hands back the copy
---  keybinds.lua loaded.
+--  lucent-config's Windows page calls set_workspaces() through `hyprctl repl`.
 --------------------------------------------------------------------------------
 
 local M = {}
@@ -87,8 +63,7 @@ local function read()
     return set
 end
 
--- Written whole, through a rename, so window.open never reads half a file.
--- An empty set is no file at all, as "nothing floats" was before.
+-- Through a rename, so window.open never reads half a file.
 local function write(set)
     local names = sorted(set)
     if #names == 0 then
@@ -149,35 +124,36 @@ local function label(name)
     return tonumber(name) and ("Workspace " .. name) or name
 end
 
+local function quote(s)
+    return "'" .. s:gsub("'", "'\\''") .. "'"
+end
+
+local function say(title, body, ms)
+    hl.exec_cmd("notify-send -a Windows -t " .. ms .. " " .. quote(title) .. " " .. quote(body))
+end
+
+-- The hint is there because Hyprland draws no title bars to drag.
 local function notify(changed, want, mod)
     local hint = mod .. " + drag moves a window, " .. mod .. " + right-drag resizes."
     if #changed == 1 then
         local name = changed[1]
         if want[name] then
-            hl.exec_cmd("notify-send -a Windows -t 3000 'Floating' '" .. label(name)
-                .. " floats, new windows too. " .. hint .. "'")
+            say("Floating", label(name) .. " floats, new windows too. " .. hint, 3000)
         else
-            hl.exec_cmd("notify-send -a Windows -t 1500 'Tiling' '" .. label(name)
-                .. " tiles again.'")
+            say("Tiling", label(name) .. " tiles again.", 1500)
         end
         return
     end
     local names = sorted(want)
     if #names == 0 then
-        hl.exec_cmd("notify-send -a Windows -t 1500 'Tiling' 'Every workspace tiles.'")
+        say("Tiling", "Every workspace tiles.", 1500)
     else
-        hl.exec_cmd("notify-send -a Windows -t 3000 'Floating' 'Floating on "
-            .. table.concat(names, ", ") .. ". " .. hint .. "'")
+        say("Floating", "Floating on " .. table.concat(names, ", ") .. ". " .. hint, 3000)
     end
 end
 
--- The whole set at once: lucent-config's Apply, which may change several
--- workspaces and should say so in one notification, not ten. Workspaces that
--- were already right are left alone, and a set that matches what is on disk
--- does nothing at all, not even the notification.
---
--- `mod` is the primary modifier keybinds.lua settled on, for the hint: there
--- are no title bars to drag, so moving a floating window takes the modifier.
+-- The whole set at once, so that several changes are one notification.
+-- `mod` is the primary modifier keybinds.lua settled on, for the hint.
 function M.set_workspaces(names, mod)
     mod = mod or "SUPER"
     local want = {}
@@ -192,19 +168,12 @@ function M.set_workspaces(names, mod)
     notify(changed, want, mod)
 end
 
--- One workspace on or off, rather than a flip, for anything that knows which
--- it wants.
-function M.set(name, on, mod)
-    local set = read()
-    set[tostring(name)] = on and true or nil
-    M.set_workspaces(sorted(set), mod)
-end
-
--- The key: the workspace in front of you.
 function M.toggle(mod)
     local ws = hl.get_active_workspace()
     if not ws then return end
-    M.set(ws.name, not floats(ws.name), mod)
+    local set = read()
+    set[ws.name] = not set[ws.name] or nil
+    M.set_workspaces(sorted(set), mod)
 end
 
 hl.on("window.open", function(w)
@@ -213,13 +182,13 @@ end)
 
 hl.on("window.move_to_workspace", function(w, ws)
     local name = ws and ws.name
-    -- A special workspace is somewhere a window waits (the scratchpad, or
-    -- minimize.lua's), not where it lives: it keeps what it was, so a window
+    -- A window only waits on a special workspace, so it keeps what it was: one
     -- minimized from a floating workspace comes back floating.
     if not name or name:sub(1, 8) == "special:" then return end
+    -- Later, because this event comes from inside the layout's own move.
     hl.timer(function()
-        -- The window may have closed, or moved on again, in the meantime;
-        -- a field read on a destroyed window raises.
+        -- The window may have closed or moved on since, and reading a field of
+        -- a destroyed window raises.
         pcall(function()
             if workspace_name(w) ~= name then return end
             if floats(name) then float(w) else tile(w) end

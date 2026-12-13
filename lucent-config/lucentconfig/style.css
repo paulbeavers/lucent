@@ -1,47 +1,20 @@
-/* lucent-config — GTK4 stylesheet
- *
- * The colour names are not defined here. theme.sh renders the active palette
- * to ~/.config/lucent/colors.css as @define-color declarations, and theme.py
- * prepends that file to this one before handing the pair to GTK. So this
- * stylesheet only ever names roles — @base, @mauve, @overlay — and switching
- * theme with SUPER+SHIFT+T restyles this app along with the bar.
- *
- * The font family here is the fallback: theme.py appends
- * ~/.config/lucent/font.css after this file, so a theme that names a font
- * (Adwaita Light) sets it.
- *
- * Deliberately no libadwaita. Its stylesheet encodes GNOME's design language
- * and resists being overridden; without it every pixel here is ours.
- */
+/* lucent-config. Colours are named by role and defined by the active theme's
+ * colors.css, which theme.py puts in front of this file. The theme's font goes
+ * after it, so the family here is the fallback. */
 
 * {
   font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
   font-size: 13px;
 }
 
-/* The window itself is transparent and draws nothing. Hyprland blurs whatever
- * shows through the translucent parts of a window, so the frosted look comes
- * from the compositor rather than from anything we render. */
+/* Hyprland draws the border and the rounding, as on every other window. */
 window,
 window.background {
   background-color: transparent;
 }
 
-/* The shell is solid. It used to let the blurred desktop through, and even
- * at 97% that made the settings harder to read than they needed to be. The
- * layers painted over it — the content pane, and the @surface0 tint on the
- * title bar and sidebar — now only set the shade, and the two palettes still
- * carry different alphas for them because a tint reads differently on a
- * light @base than on a dark one.
- */
-/* No border and no radius of our own. Hyprland draws the same 2px gradient
- * border it draws on every other window and rounds the corners to match, so
- * focus is as obvious here as anywhere else; drawing a second frame inside
- * that one only ever looked like a mistake. */
-/* The theme's text colour for anything without one of its own. Otherwise a
- * label inherits GTK's, which follows GTK_THEME — set at login — so after a
- * switch from a dark theme to a light one it stayed white on a light page:
- * the Welcome page's row icons vanished. */
+/* The text colour is set here because GTK's own follows GTK_THEME, which is set
+ * at login: after a switch to a light theme it would still be white. */
 .sc-shell {
   background-color: @base;
   color: @text;
@@ -51,17 +24,12 @@ window.background {
   background-color: alpha(@base, 0.5);
 }
 
-/* The chrome is made of the same material as the cards in the middle, just
- * more solid. Left as plain transparency it took its entire character from
- * whatever happened to be behind the window, which over a dark terminal is a
- * flat grey slab — and that is exactly what it looked like. Tinting it with
- * @surface0 gives it a surface of its own that still passes the blur through. */
 .sc-titlebar,
 .sc-sidebar {
   background-color: alpha(@surface0, 0.62);
 }
 
-/* theme.py works out which way the palette goes, and app.py sets this class. */
+/* Set by app.py. A tint reads differently on a light @base. */
 window.sc-light .sc-content-pane {
   background-color: alpha(@base, 0.45);
 }
@@ -72,8 +40,6 @@ window.sc-light .sc-sidebar {
 }
 
 /* ── title bar ───────────────────────────────────────────────────────────── */
-/* The window is undecorated, so this is the whole title bar: a drag handle,
- * a name, and a close button. */
 .sc-titlebar {
   padding: 12px 14px 8px 16px;
 }
@@ -109,8 +75,7 @@ window.sc-light .sc-sidebar {
   min-width: 150px;
 }
 
-/* GTK gives a list its own base colour, which reads as a panel sitting on top
- * of the card rather than part of it. */
+/* GTK gives a list a background of its own. */
 .sc-sidebar list,
 .sc-sidebar row,
 listview,
@@ -164,12 +129,7 @@ list {
   margin: 16px 4px 6px 4px;
 }
 
-/* Settings are grouped into cards, the way the bar groups its modules into a
- * slab: one rounded container, hairline border, rows separated by nothing more
- * than space. */
-/* Contrast against the shell comes from @surface0, which the palette defines
- * as one step away from @base in whichever direction that theme goes. A fixed
- * alpha over @mantle only worked on dark themes. */
+/* @surface0 is one step from @base in whichever direction the theme goes. */
 .sc-card {
   background-color: alpha(@surface0, 0.45);
   border: 1px solid alpha(@surface1, 0.55);
@@ -204,9 +164,7 @@ list {
 }
 
 /* ── controls ────────────────────────────────────────────────────────────── */
-/* Sitting on a @surface0 card, controls step back towards @base. That reads as
- * inset on a dark theme and raised on a light one, which is correct both ways
- * round. */
+/* Back towards @base: inset on a dark theme, raised on a light one. */
 dropdown > button,
 button {
   background-color: alpha(@base, 0.8);
@@ -252,9 +210,7 @@ popover > contents {
   color: @text;
 }
 
-/* The colour is set on the row and its label, not left to inherit: GTK's own
- * theme colours them, and under Adwaita-dark that is white whatever this
- * palette says, which disappears on a light theme. */
+/* On the label as well: GTK's own theme colours it, white under Adwaita-dark. */
 popover listview > row,
 popover listview > row label {
   color: @text;
@@ -334,4 +290,8 @@ switch:checked > slider {
 .sc-footer-note {
   color: @overlay;
   font-size: 11px;
+}
+
+.sc-footer-note.sc-warn {
+  color: @peach;
 }

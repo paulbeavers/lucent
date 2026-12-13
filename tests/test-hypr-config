@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# The Hyprland config, loaded against a stand-in for Hyprland's `hl`, and the
+# shell commands its binds run.
+set -u
+
+command -v luajit >/dev/null || { echo "skipped: no luajit"; exit 0; }
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+HYPR="$REPO/config/hypr"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+fails=0
+
+check() {
+    local name="$1"; shift
+    if "$@"; then echo "ok    $name"; else echo "FAIL  $name"; fails=1; fi
+}
+
+# lua CODE: run CODE after loading the config. Every hl.* call is accepted;
+# binds[KEY] is the command a bind runs, ran is what hl.exec_cmd was given.
+cat > "$T/hl.lua" <<'LUA'
+package.path = os.getenv("HYPR") .. "/?.lua;" .. package.path
+binds, ran = {}, {}
+local function any() return setmetatable({}, { __index = any, __call = any }) end
+local dsp = setmetatable({ exec_cmd = function(c) return c end }, { __index = any })
+hl = setmetatable({
+    dsp = dsp,
+    bind = function(key, action) binds[key] = action end,
+    exec_cmd = function(c) ran[#ran + 1] = c end,
+    get_windows = function() return {} end,
+    get_active_workspace = function() return { name = "Paul's" } end,
+    define_submap = function(_, fn) fn() end,
+}, { __index = any })
+dofile(os.getenv("HYPR") .. "/hyprland.lua")
+LUA
+lua() { HYPR="$HYPR" XDG_CONFIG_HOME="$T/config" luajit -e "dofile('$T/hl.lua') $1"; }
+
+check "the config loads with no generated files" lua ""
+for mod in SUPER ALT; do
+    luajit "$REPO/tools/keymap-dump.lua" "$HYPR" $mod > "$T/$mod" 2>/dev/null
+    check "no two binds collide with $mod leading" test $? -eq 0
+done
+check "nothing binds SUPER with ALT leading" test -z "$(grep SUPER "$T/ALT")"
+
+# Escape in a picker must leave the clipboard alone.
+mkdir "$T/bin"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/slurp"
+printf '#!/bin/sh\ncat >/dev/null\nexit 1\n' > "$T/bin/wofi"
+for tool in grim wl-copy swappy; do
+    printf '#!/bin/sh\ncat > "%s"\n' "$T/$tool.ran" > "$T/bin/$tool"
+done
+# shellcheck disable=SC2016  # the stub expands it
+printf '#!/bin/sh\n[ "$1" = list ] && printf "7\\tit'"'"'s text\\n" || cat\n' > "$T/bin/cliphist"
+chmod +x "$T"/bin/*
+press() { PATH="$T/bin:$PATH" sh -c "$(lua "print(binds['$1'])")" </dev/null; }
+press "SUPER + X"; press "Print"; press "SUPER + SHIFT + S"
+check "cancelling a picker copies nothing" test ! -e "$T/wl-copy.ran"
+check "and opens nothing" test ! -e "$T/swappy.ran"
+printf '#!/bin/sh\nhead -n 1\n' > "$T/bin/wofi"
+press "SUPER + X"
+check "a clipboard pick is copied" test "$(cat "$T/wl-copy.ran" 2>/dev/null)" = $'7\tit\'s text'
+
+# A workspace can be called anything.
+printf '#!/bin/sh\nprintf "%%s|" "$@"\n' > "$T/bin/notify-send"; chmod +x "$T/bin/notify-send"
+said="$(PATH="$T/bin:$PATH" sh -c "$(lua 'ran = {} require("floatall").toggle("SUPER") print(ran[1])')")"
+check "an apostrophe in a workspace's name" test "${said#*Floating|}" != "$said" -a "${said#*Paul\'s floats}" != "$said"
+check "the workspace is recorded" grep -qx "Paul's" "$T/config/lucent/float-workspaces"
+lua 'require("floatall").toggle("SUPER")'
+check "toggling again forgets it" test ! -e "$T/config/lucent/float-workspaces"
+
+exit "$fails"

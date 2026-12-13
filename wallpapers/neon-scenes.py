@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """neon-scenes.py <design> <width> <height> <out.svg>
 
-Cartoon wallpapers for the Neon Blue theme, drawn as SVG: `orbit` (space) and
-`reef` (undersea). `orbit` is shipped, and is install.sh's DEFAULT_WALLPAPER;
-`reef` is kept as an alternative, a command away. To re-render what ships:
+Cartoon wallpapers for the Neon Blue theme, drawn as SVG: `orbit` (space), which
+is shipped, and `reef` (undersea). To re-render what ships:
 
     for s in 3840x2160 5120x2880 5120x2160; do
         ./neon-scenes.py orbit ${s%x*} ${s#*x} /tmp/orbit.svg
         rsvg-convert /tmp/orbit.svg | magick - -strip starch-orbit-$s.png
     done
 
-The starch mark is part of each scene, not laid over it: on `orbit` it is a
-neon mountain on a moon's horizon, on `reef` a glowing rock on the sea floor.
-Both stand off to one side, low, where windows rarely cover them; a mark in the
-middle is what the lattice design rejected (see make-wallpaper.sh).
+The starch mark is part of each scene, low and to one side, where windows rarely
+cover it.
 
 The colours are Neon Blue's roles (config/hypr/themes/neon-blue.theme): its
 blues for anything lit, its orange, pink, yellow and green for accents.

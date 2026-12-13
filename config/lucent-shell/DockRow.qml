@@ -1,20 +1,12 @@
-// The dock's icons: one per app, pinned or running, with a dot per window,
-// then a separator, the minimized windows and the launcher. Drawn on a slab
-// of its own in dock style (DockWindow) and straight onto the panel in panel
-// style (PanelBar).
+// The dock's icons: one per app, pinned or running, with a dot per window, then a
+// separator, the minimized windows and the launcher. DockWindow and PanelBar
+// both draw it.
 //
 //     left click     open the app, or focus its window; again cycles its windows
 //     middle click   a new window
 //     right click    its windows, New window, Pin / Unpin, Close
 //     drag           reorder the pins; drag a running app in among them to pin
 //                    it, or a pinned one up off the dock to unpin it
-//
-// A minimized window (minimize.lua) is an icon of its own after the
-// separator; a click brings it back to the workspace in front of you.
-//
-// With Settings.scopeWorkspace the dock lists only the apps with a window on
-// that workspace, plus the pinned ones, and an app's dots and clicks only
-// count its windows there.
 
 import QtQuick
 import Quickshell
@@ -28,7 +20,11 @@ Row {
     readonly property var apps: Settings.scopeWorkspace
         ? Apps.forWorkspace(Apps.list, workspace) : Apps.list
 
-    readonly property int iconSize: 40
+    // The icons shrink when there are more than fit in this.
+    property real maxWidth: Infinity
+    readonly property int buttons: apps.length + Hypr.minimized.length + 1
+    readonly property int iconSize: Math.max(24, Math.min(40,
+        Math.floor((maxWidth - separator.width) / buttons) - spacing - 10))
     readonly property int maxDots: 3
     readonly property int slot: iconSize + 10 + spacing
     // Popups open away from the edge the dock is on.
@@ -37,11 +33,11 @@ Row {
     readonly property bool busy: menu.visible || dragIndex >= 0
 
     // ── dragging ────────────────────────────────────────────────────────────
-    // The buttons are not moved while a drag is on, only drawn offset: the
-    // Repeater rebuilds every button when the list changes, which would take
-    // the one under the pointer away. Window events are held off meanwhile
-    // (Hypr.holdRefresh), and the order is saved on release.
+    // The buttons are only drawn offset while a drag is on, and the order is
+    // saved on release.
     property int dragIndex: -1
+    property string dragKey: ""
+    property bool sliding: false
     property real dragDx: 0
     property real dragDy: 0
     readonly property int pinnedCount: apps.filter(a => a.pinned).length
@@ -77,11 +73,16 @@ Row {
     }
 
     function startDrag(index) {
+        dragKey = apps[index].key;
         dragIndex = index;
+        sliding = true;
         Hypr.holdRefresh = true;
     }
 
     function resetDrag() {
+        // First, so that the offsets go at once: the buttons are about to take
+        // their new places, and would slide there from the wrong side.
+        sliding = false;
         dragIndex = -1;
         dragDx = 0;
         dragDy = 0;
@@ -101,15 +102,20 @@ Row {
             Apps.pinAt(a.key, t, apps.filter(x => x.pinned).map(x => x.key));
     }
 
-    // Held refreshes stop window events, not everything: a launch timing out
-    // or an app being installed still rebuilds the list, and the button being
-    // dragged goes with it. Drop the drag rather than leave it hanging.
-    onAppsChanged: if (dragIndex >= 0) resetDrag()
+    // Refreshes are held, but an app being installed or removed still changes the
+    // list, and dragIndex may no longer be the app being dragged.
+    onAppsChanged: if (dragIndex >= 0 && (apps[dragIndex] || {}).key !== dragKey) resetDrag()
 
     spacing: 2
 
+    // ScriptModel keeps each app's button across changes. With a plain list every
+    // change builds them all again, and a click is lost if that happens between
+    // the press and the release.
     Repeater {
-        model: dock.apps
+        model: ScriptModel {
+            objectProp: "key"
+            values: dock.apps
+        }
 
         delegate: Rectangle {
             id: button
@@ -119,8 +125,6 @@ Row {
             readonly property bool dragged: dock.dragIndex === index
 
             width: dock.iconSize + 10
-            // The icon and its dots are 46px; 48 leaves the highlight 5px
-            // clear of the 58px panel's edges.
             height: dock.iconSize + 8
             anchors.verticalCenter: parent.verticalCenter
             radius: 10
@@ -129,7 +133,7 @@ Row {
             transform: Translate {
                 x: dock.offsetFor(button.index)
                 Behavior on x {
-                    enabled: !button.dragged
+                    enabled: dock.sliding && !button.dragged
                     NumberAnimation { duration: 120; easing.type: Easing.OutQuad }
                 }
             }
@@ -141,15 +145,15 @@ Row {
                 anchors.centerIn: parent
                 spacing: 2
 
-                // The dots sit between the icon and the screen edge, as on a Mac.
+                // The dots are on the side nearest the screen's edge.
                 Dots { visible: Settings.edge === "top"; app: button.app }
                 Image {
                     id: icon
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: dock.iconSize
                     height: dock.iconSize
-                    // Logical size; Qt asks the icon for size × the output's
-                    // scale, which is what keeps it sharp at 1.33.
+                    // Qt multiplies this by the screen's scale, which is what
+                    // keeps the icon sharp at 1.33.
                     sourceSize.width: dock.iconSize
                     sourceSize.height: dock.iconSize
                     fillMode: Image.PreserveAspectFit
@@ -160,7 +164,6 @@ Row {
                 Dots { visible: Settings.edge === "bottom"; app: button.app }
             }
 
-            // Starting up: the icon breathes until the app has a new window.
             SequentialAnimation {
                 running: button.app.launching
                 loops: Animation.Infinite
@@ -244,6 +247,7 @@ Row {
     }
 
     Item {
+        id: separator
         width: 14
         height: dock.iconSize
         anchors.verticalCenter: parent.verticalCenter
@@ -255,10 +259,13 @@ Row {
         }
     }
 
-    // Minimized windows, one each, most recently focused first. A smaller icon
-    // on a card, so it reads as a window put away rather than another app.
+    // Minimized windows. A smaller icon on a card, so that it reads as a window
+    // put away rather than another app.
     Repeater {
-        model: Hypr.minimized
+        model: ScriptModel {
+            objectProp: "address"
+            values: Hypr.minimized
+        }
 
         delegate: Rectangle {
             id: parked
@@ -283,10 +290,10 @@ Row {
 
                 Image {
                     anchors.centerIn: parent
-                    width: dock.iconSize - 14
-                    height: dock.iconSize - 14
-                    sourceSize.width: dock.iconSize - 14
-                    sourceSize.height: dock.iconSize - 14
+                    width: Math.round(dock.iconSize * 0.65)
+                    height: width
+                    sourceSize.width: width
+                    sourceSize.height: width
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true
@@ -319,8 +326,8 @@ Row {
         }
     }
 
-    // All apps: a 3×3 grid drawn here rather than a symbolic icon, which
-    // Qt would not recolour to the theme.
+    // All apps. Drawn here because Qt would not recolour a symbolic icon to the
+    // theme.
     Rectangle {
         width: dock.iconSize + 10
         height: dock.iconSize + 8
@@ -331,13 +338,13 @@ Row {
         Grid {
             anchors.centerIn: parent
             columns: 3
-            spacing: 4
+            spacing: dock.iconSize / 10
             Repeater {
                 model: 9
                 delegate: Rectangle {
-                    width: 6
-                    height: 6
-                    radius: 1.5
+                    width: dock.iconSize * 0.15
+                    height: width
+                    radius: width / 4
                     color: launcherMouse.containsMouse ? Theme.c("text") : Theme.c("subtext")
                 }
             }
@@ -376,8 +383,8 @@ Row {
         }
     }
 
-    // The right-click menu. While it is open the windows are not read again
-    // (Hypr.holdRefresh): rebuilding the buttons would take its anchor away.
+    // The right-click menu. Refreshes are held while it is open, because an app
+    // that goes away would take the button it is anchored to.
     PopupWindow {
         id: menu
 
@@ -495,13 +502,11 @@ Row {
                             radius: 8
                             color: itemMouse.containsMouse ? Theme.c("surface0") : "transparent"
 
-                            Text {
+                            Label {
                                 id: itemText
                                 anchors.verticalCenter: parent.verticalCenter
                                 x: 10
                                 text: menuItem.modelData.label || ""
-                                color: Theme.c("text")
-                                font.family: Theme.font
                                 font.pixelSize: 13
                             }
 

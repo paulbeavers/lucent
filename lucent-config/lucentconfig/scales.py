@@ -1,15 +1,8 @@
-"""Which scales a display can actually use.
+"""Which scales a display can use.
 
-This is the setting that sent us here in the first place: a retina panel comes
-up unreadably small, you set a scale, and Hyprland silently snaps it to
-something else. It does not report an error — it just picks the nearest legal
-value and carries on, so the number in the config and the number in effect
-quietly disagree.
-
-A scale is legal when it is a multiple of 1/120 (the Wayland fractional-scale
-step) and dividing the resolution by it lands on a whole pixel in both axes.
-Rather than let anyone type a number that will be ignored, the app offers only
-the values that survive that test.
+A scale is legal when it is a multiple of 1/120, the Wayland fractional-scale
+step, and divides the resolution into whole pixels both ways. Hyprland silently
+snaps anything else to the nearest legal one, so the app offers only these.
 """
 
 STEP = 1 / 120
@@ -31,17 +24,16 @@ def _whole(value: float) -> bool:
 
 
 def nearest(scale: float, options) -> float:
-    """The legal scale closest to `scale` — what Hyprland would have picked."""
-    if not options:
-        return scale
     return min(options, key=lambda s: abs(s - scale))
 
 
-def label(scale: float) -> str:
-    """How a scale is written in the UI.
+def menu(width: int, height: int, current: float):
+    """The scales to offer. One already in use outside the usual range is
+    included, so that opening the page does not change it."""
+    options = legal(width, height)
+    in_use = nearest(current, legal(width, height, 0.25, 10.0))
+    return sorted({*options, in_use})
 
-    Percentages, because "133%" means something to everyone and "1.3333334"
-    means something to about four people. The exact value still goes into the
-    config; this is only what the menu says.
-    """
+
+def label(scale: float) -> str:
     return f"{round(scale * 100)}%"

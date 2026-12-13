@@ -1,13 +1,5 @@
-// The workspace row: 1 to 5 always, 6 to 10 while something is on them.
-// Click to go there; scroll for the previous or next one on this monitor.
-//
-// Clicks go through Hypr.focusWorkspace, which sends an hl.dsp dispatch
-// through hyprctl: a Lua-configured Hyprland rejects the old `dispatch
-// workspace N`, and Quickshell 0.2.1's own Hyprland.dispatch does not know
-// about Lua configs (see Hypr.qml).
-//
-// The active one is a mauve pill, urgent red, occupied in the text colour,
-// empty in overlay.
+// The workspace row: 1 to 5 always, 6 to 10 while something is on them. Click to go
+// there; scroll for the previous or next one on this monitor.
 
 import QtQuick
 

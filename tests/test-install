@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# install.sh's functions, run on fake hardware and a scratch home directory.
+set -euo pipefail
+
+SCRIPT_DIR="${LUCENT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
+W="$(mktemp -d)"
+trap 'rm -rf "$W"' EXIT
+
+failed=0
+is() {   # is "what" EXPECTED ACTUAL
+    [[ $2 == "$3" ]] || { printf 'FAIL %s\n  expected: %s\n  got:      %s\n' "$1" "$2" "$3"; failed=1; }
+}
+
+# starch sources these two with nothing set, for what they assign and nothing else.
+# shellcheck disable=SC2016  # expanded by the other shell
+is "packages-arch.sh only assigns PKGS_*" "" "$(env -i bash -euc '
+    before="$(compgen -v)"; . "$1"; comm -13 <(sort <<<"$before") <(compgen -v | sort) | grep -vE "^(PKGS_[A-Z0-9_]+|PIPESTATUS|before|_)$" || true' _ "$SCRIPT_DIR/lib/packages-arch.sh" 2>&1)"
+# shellcheck disable=SC2016
+is "broadcom-ids.sh only assigns WL_IDS" "0x43a0" "$(env -i bash -euc '. "$1"; echo "${WL_IDS[0]}"' _ "$SCRIPT_DIR/lib/broadcom-ids.sh" 2>&1)"
+
+for f in common broadcom-ids detect packages login generate desktop; do
+    # shellcheck source=/dev/null
+    . "$SCRIPT_DIR/lib/$f.sh"
+done
+# shellcheck source=/dev/null
+. <(grep '^DEFAULT_' "$SCRIPT_DIR/install.sh")
+
+HOME="$W/home"; CONFIG_DST="$HOME/.config"; BACKUP_DIR="$HOME/backup"
+SYSFS="$W/sys"; DRY_RUN=0; SUDO=""; REDETECT_MONITORS=0; VIRT=none
+mkdir -p "$CONFIG_DST/hypr"
+say() { "$@" 2>&1 | sed 's/^ *[^ ]* //'; }
+
+# ── graphics cards ────────────────────────────────────────────────────────────
+pacman() { [[ $1 == -T && -n ${MODULE:-} ]]; }
+card() {
+    local d="$SYSFS/class/drm/card$1/device"
+    mkdir -p "$d"; echo "$2" > "$d/vendor"; echo "$3" > "$d/device"
+    [[ -z ${4:-} ]] || ln -s "/drivers/$4" "$d/driver"
+}
+vendors() {   # vendors DISTRO "VENDOR ID [DRIVER]"...
+    local n=0 c
+    DISTRO="$1"; shift
+    rm -rf "$SYSFS"; GPU_VENDORS=(); GPU_NAMES=(); NVIDIA_OLD=0; NVIDIA_RUNNING=0
+    # shellcheck disable=SC2086
+    for c in "$@"; do card $((n++)) $c; done
+    detect_gpus
+    echo "${GPU_VENDORS[*]}"
+}
+is "no card"                 unknown            "$(vendors arch)"
+is "Sandy Bridge"            intel-old          "$(vendors arch '0x8086 0x0126')"
+is "Haswell, Iris Pro"       intel-old          "$(vendors arch '0x8086 0x0d26')"
+is "Broadwell"               intel              "$(vendors arch '0x8086 0x1626')"
+is "Cherry Trail"            intel-old          "$(vendors arch '0x8086 0x22b0')"
+is "Arc"                     intel              "$(vendors arch '0x8086 0x56a0')"
+is "Kepler"                  nouveau            "$(vendors arch '0x10de 0x0fe9 nouveau')"
+is "Volta"                   nouveau            "$(vendors arch '0x10de 0x1db1')"
+is "the first Turing"        nvidia             "$(vendors arch '0x10de 0x1e02')"
+is "GTX 1650"                nvidia             "$(vendors arch '0x10de 0x1f82 nouveau')"
+is "new and old NVIDIA"      nouveau            "$(vendors arch '0x10de 0x2684' '0x10de 0x1d01')"
+is "old NVIDIA, its driver"  nvidia             "$(vendors arch '0x10de 0x1b80 nvidia')"
+is "old NVIDIA, AUR module"  nvidia             "$(MODULE=1 vendors arch '0x10de 0x1b80 nouveau')"
+is "Turing on Fedora"        nouveau            "$(vendors fedora '0x10de 0x2684 nouveau')"
+is "Fedora, akmod running"   nvidia             "$(vendors fedora '0x10de 0x2684 nvidia')"
+is "hybrid"                  "intel nvidia"     "$(vendors arch '0x8086 0x3e9b' '0x10de 0x1f91')"
+
+# ── displays ──────────────────────────────────────────────────────────────────
+display() {
+    local d="$SYSFS/class/drm/card0-$1"
+    mkdir -p "$d"; echo connected > "$d/status"; printf '%s\n' "${@:2}" > "$d/modes"
+}
+placed() { monitors_lua | sed -nE 's/^hl.monitor\(\{ output = "(.+)", mode = "(.*)", position = "(.*)", scale = (.*) \}\)/\1 \2 \3 \4/p'; }
+rm -rf "$SYSFS"
+display DP-1 3840x2160 1024x768; display DP-2 1366x768; display DP-3 2560x1440; display DP-4
+detect_displays
+is "displays touch, each at its preferred mode" \
+"DP-1 preferred 0x0 1.3333334
+DP-2 preferred 2880x0 1
+DP-3 preferred 4246x0 1.3333334
+DP-4 preferred 6166x0 1" "$(placed)"
+is "a 16:9 4K wallpaper" starch-orbit-3840x2160.png "$(default_wallpaper)"
+display DP-1 3440x1440; display DP-3 1920x1080
+is "an ultrawide wallpaper" starch-orbit-5120x2160.png "$(default_wallpaper)"
+write_monitors >/dev/null; echo "-- mine" >> "$CONFIG_DST/hypr/monitors.lua"
+grep -q 'keeping your existing' <<<"$(say write_monitors)" || { echo "FAIL monitors.lua was rewritten"; failed=1; }
+
+# ── gpu.lua and keyboard.lua ──────────────────────────────────────────────────
+gpu="$CONFIG_DST/hypr/gpu.lua"
+write() { say write_gpu | grep gpu.lua; }
+GPU_VENDORS=(amd)
+is "gpu.lua, first run"   "wrote gpu.lua"            "$(write)"
+is "gpu.lua, second run"  "gpu.lua already current"  "$(write)"
+GPU_VENDORS=(intel)
+is "unedited, new card"   "wrote gpu.lua"            "$(write)"
+echo 'hl.env("LIBVA_DRIVER_NAME", "i965")' >> "$gpu"
+edited="$(cat "$gpu")"
+is "edited"               "keeping your edited gpu.lua (delete it to have it generated again)" "$(write)"
+GPU_VENDORS=(amd); write >/dev/null
+is "edited, new card"     "$edited"                  "$(cat "$gpu")"
+
+# What 26.12 wrote on a 2013 MacBook Pro with a GeForce.
+old_gpu='-- Generated by lucent — do not add a timestamp here; this file is
+-- Detected: intel nvidia
+
+-- ── Intel ─────────────────────────────────────────────────────────────────────
+hl.env("LIBVA_DRIVER_NAME", "iHD")
+hl.env("VDPAU_DRIVER", "va_gl")
+
+-- ── NVIDIA ────────────────────────────────────────────────────────────────────
+hl.env("LIBVA_DRIVER_NAME", "nvidia")
+hl.env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
+
+-- Needed by libva-nvidia-driver for hardware video decode.
+hl.env("NVD_BACKEND", "direct")
+'
+GPU_VENDORS=(intel-old nouveau)
+echo "$old_gpu" > "$gpu"; rm -rf "$BACKUP_DIR"
+write >/dev/null
+is "26.12, unedited: replaced" 'hl.env("LIBVA_DRIVER_NAME", "i965")' "$(grep LIBVA "$gpu")"
+is "26.12, unedited: backed up" "$old_gpu" "$(cat "$BACKUP_DIR/hypr/gpu.lua"; echo)
+"
+echo "${old_gpu/iHD/i965}" > "$gpu"; before="$(cat "$gpu")"
+write >/dev/null
+is "26.12, edited: kept" "$before" "$(cat "$gpu")"
+
+XORG_KEYBOARD="$W/00-keyboard.conf"
+xorg() { printf '    Option "XkbLayout" "%s"\n    Option "XkbOptions" "%s"\n' "$1" "$2" > "$XORG_KEYBOARD"; }
+kb="$CONFIG_DST/hypr/keyboard.lua"
+xorg de terminate:ctrl_alt_bksp
+is "keyboard.lua, first run" "wrote keyboard.lua" "$(say write_keyboard)"
+is "terminate is dropped" '        kb_options = "",' "$(grep options "$kb")"
+xorg "us,de" "caps:escape,terminate:ctrl_alt_bksp,compose:ralt"
+is "keyboard.lua, new setting" "wrote keyboard.lua" "$(say write_keyboard)"
+is "the other options stay" '        kb_options = "caps:escape,compose:ralt",' "$(grep options "$kb")"
+sed -i 's/compose:ralt/compose:menu/' "$kb"; say write_keyboard >/dev/null
+is "keyboard.lua, edited" '        kb_options = "caps:escape,compose:menu",' "$(grep options "$kb")"
+
+if command -v luajit >/dev/null; then
+    for VIRT in none vmware qemu; do
+        gpu_lua amd intel intel-old nvidia nouveau virtual apple soc unknown > "$W/gpu.lua"
+        luajit -b "$W/gpu.lua" "$W/out" 2>&1 || { echo "FAIL gpu.lua is not Lua ($VIRT)"; failed=1; }
+    done
+    luajit -b "$CONFIG_DST/hypr/monitors.lua" "$W/out" || failed=1
+    luajit -b "$kb" "$W/out" || failed=1
+else
+    echo "skipped: luajit is missing, so the generated Lua was not parsed"
+fi
+
+# ── the rest ──────────────────────────────────────────────────────────────────
+echo same | put_file "$W/etc/file"
+put_file "$W/etc/file" <<<same;   is "put_file, the same"   0 "$CHANGED"
+put_file "$W/etc/file" <<<other;  is "put_file, a new text" "1 other 644" "$CHANGED $(cat "$W/etc/file") $(stat -c %a "$W/etc/file")"
+
+dm() { DISTRO="$1"; ACTIVE="$2"; DO_DM="$3"; REPLACE_GREETD=0
+       readlink() { echo "/usr/lib/systemd/system/$ACTIVE"; }
+       detect_login_manager; unset -f readlink; echo "$DO_DM|$OTHER_DM|$REPLACE_GREETD"; }
+GREETD_CONF="$W/greetd.toml"; SDDM_CONF="$W/sddm.conf"
+echo 'command = "gtkgreet"' > "$GREETD_CONF"
+is "no login manager"          "1||0"               "$(dm arch "" auto)"
+is "GDM is kept"               "0|gdm.service|0"    "$(dm fedora gdm.service auto)"
+is "GDM is replaced"           "1|gdm.service|0"    "$(dm fedora gdm.service yes)"
+is "someone's SDDM is kept"    "0|sddm.service|0"   "$(dm arch sddm.service auto)"
+is "someone's SDDM, asked"     "1||0"               "$(dm arch sddm.service yes)"
+is "someone's greetd is kept"  "0|greetd.service|0" "$(dm ubuntu greetd.service auto)"
+echo '# Managed by lucent/install.sh' | tee "$SDDM_CONF" > "$GREETD_CONF"
+is "our SDDM"                  "1||0"               "$(dm arch sddm.service auto)"
+is "our greetd"                "1||0"               "$(dm ubuntu greetd.service auto)"
+is "our greetd on Arch, kept"  "0|greetd.service|0" "$(dm arch greetd.service auto)"
+is "our greetd on Arch, asked" "1||1"               "$(dm arch greetd.service yes)"
+
+mkdir -p "$CONFIG_DST/hypr/scripts"; echo "-- edited" > "$CONFIG_DST/hypr/input.lua"
+rm -rf "$BACKUP_DIR"; say sync_configs >/dev/null
+is "a changed config is backed up" "-- edited" "$(cat "$BACKUP_DIR/hypr/input.lua")"
+grep -q 'already up to date' <<<"$(say sync_configs)" || { echo "FAIL a second sync changed something"; failed=1; }
+
+# ── files 26.12 wrote ─────────────────────────────────────────────────────────
+settings="$CONFIG_DST/hypr/settings.lua" idle="$CONFIG_DST/hypr/hypridle.conf"
+rm -rf "$BACKUP_DIR"
+is "nothing to repair: no files" "" "$(repair_owned_configs)"
+cat > "$settings" <<'EOF'
+hl.config({
+    input = {
+        touchpad = {
+            tap-to-click = true,
+            natural_scroll = true,
+        },
+    },
+})
+-- tap-to-click = a comment
+EOF
+old_settings="$(cat "$settings")"
+cat > "$idle" <<'EOF'
+general {
+    lock_cmd       = pidof hyprlock || ~/.config/hypr/scripts/lock.sh
+    before_sleep_cmd = loginctl lock-session
+}
+listener {
+    timeout = 120
+    on-timeout = brightnessctl -s set 10%
+    on-resume  = brightnessctl -r
+}
+listener {
+    timeout = 150
+    on-timeout = brightnessctl -s set 5%
+    on-resume  = brightnessctl -r && notify-send hello
+}
+EOF
+old_idle="$(cat "$idle")"
+DRY_RUN=1
+is "a dry run says so" 2 "$(repair_owned_configs | grep -c 'would repair')"
+is "a dry run repairs nothing" "$old_settings$old_idle" "$(cat "$settings")$(cat "$idle")"
+DRY_RUN=0
+repair_owned_configs >/dev/null
+is "settings.lua repaired" "${old_settings/tap-to-click/tap_to_click}" "$(cat "$settings")"
+is "hypridle.conf repaired" 'general {
+    lock_cmd       = ~/.config/hypr/scripts/lock.sh
+    inhibit_sleep = 3
+    before_sleep_cmd = loginctl lock-session
+}
+listener {
+    timeout = 120
+    on-timeout = brightnessctl -c backlight -s set 10%
+    on-resume  = brightnessctl -c backlight -r
+}
+listener {
+    timeout = 150
+    on-timeout = brightnessctl -s set 5%
+    on-resume  = brightnessctl -r && notify-send hello
+}' "$(cat "$idle")"
+is "both are backed up" "$old_settings$old_idle" "$(cat "$BACKUP_DIR/hypr/settings.lua")$(cat "$BACKUP_DIR/hypr/hypridle.conf")"
+is "nothing to repair twice" "" "$(repair_owned_configs)"
+printf 'general {\n  inhibit_sleep=1\n  lock_cmd=pidof hyprlock || ~/.config/hypr/scripts/lock.sh\n}\n' > "$idle"
+repair_owned_configs >/dev/null
+is "an inhibit_sleep of their own stays" 'general {
+  inhibit_sleep=1
+  lock_cmd=~/.config/hypr/scripts/lock.sh
+}' "$(cat "$idle")"
+cp "$SCRIPT_DIR/defaults/hypr/hypridle.conf" "$idle"
+is "the shipped hypridle.conf needs nothing" "" "$(repair_owned_configs)"
+
+[[ $failed -eq 0 ]] && echo "install.sh functions: all as expected"
+exit "$failed"

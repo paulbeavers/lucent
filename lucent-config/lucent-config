@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""lucent-config — settings for a lucent desktop.
-
-There is nothing to install: the package sits next to this file and is what
-gets imported, so running it from a git checkout and running it from wherever
-it was copied on the installed system behave identically.
-"""
+"""lucent-config: settings for a lucent desktop. The package sits beside this file."""
 
 import sys
 from pathlib import Path

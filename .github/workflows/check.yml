@@ -1,0 +1,29 @@
+name: check
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Arch has the tools the tests want, at the versions lucent meets.
+    container:
+      image: archlinux:latest
+      # test-install-dry-run makes namespaces with bubblewrap.
+      options: --privileged
+    steps:
+      - run: pacman -Syu --noconfirm --needed git shellcheck bubblewrap luajit python diffutils which
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory '*'
+      - name: shellcheck
+        run: |
+          shellcheck -x -S warning install.sh tools/git-hooks/* \
+              $(git grep -lE '^#!.*bash' config lucent-config wallpapers tests ':!tests/test-install*')
+          shellcheck -s bash -S warning config/bash/bashrc
+          # SC2034, unused variable: what one of these sets, another one reads.
+          shellcheck -x -S warning -e SC2034 lib/*.sh tests/test-install*
+      - name: tests
+        run: tests/run

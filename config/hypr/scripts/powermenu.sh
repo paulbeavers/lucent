@@ -2,9 +2,8 @@
 # Power menu — SUPER+SHIFT+E. Uses wofi so it matches the launcher.
 set -euo pipefail
 
-# Nerd Font glyphs (nf-md), as escapes: literals in this file were once lost
-# and left plain spaces. Each is in JetBrainsMono Nerd Font; check a new one
-# with fc-list ":charset=XXXXX".
+# As escapes, because private-use characters get lost in editing. Check a new one
+# is in the font with fc-list ":charset=XXXXX".
 lock=$'\U000F033E  Lock'          # md-lock
 logout=$'\U000F0343  Log out'     # md-logout
 suspend=$'\U000F04B2  Suspend'    # md-sleep

@@ -1,6 +1,5 @@
-// Keep the screen awake. The inhibitor itself lives on each bar window
-// (IdleInhibitor needs a surface); this is the switch. It is held only in
-// memory, so it is forgotten when the shell restarts.
+// Keep the screen awake. This is only the switch, forgotten when the shell
+// restarts: IdleInhibitor needs a surface, so it is on each bar window.
 
 import QtQuick
 

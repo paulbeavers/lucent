@@ -6,41 +6,33 @@
 --  hypr/scripts/theme.sh and returns a table of role -> six-digit hex.
 --------------------------------------------------------------------------------
 
--- colors.lua does not exist until theme.sh has run once, and a hard require
--- would fail the whole config with it — no binds, emergency mode. So a missing
--- module falls back to the palette below (Catppuccin Mocha Blue High Contrast,
--- the default theme); env.lua and rules.lua already treat it as dark. As with
--- optional() in hyprland.lua, only a missing file is tolerated: an error
--- inside colors.lua is re-raised rather than hidden behind a working desktop.
+-- colors.lua does not exist until theme.sh has run once. Without it this is
+-- Neon Blue, the default theme. An error inside colors.lua is not hidden.
 local function palette()
     local ok, mod = pcall(require, "colors")
     if ok then return mod end
     if not tostring(mod):match("module 'colors' not found") then error(mod, 0) end
     return {
-        crust = "0c0c14", mantle = "12121c", base = "161622",
-        surface0 = "4f5169", surface1 = "636680", overlay = "8c91a8",
-        subtext = "c0c7de", text = "e2e9fc", rosewater = "f5e0dc",
-        red = "f38ba8", peach = "fab387", yellow = "f9e2af",
-        green = "a6e3a1", teal = "94e2d5", sapphire = "92d5f3",
-        blue = "a0c5fd", lavender = "a0c5fd", mauve = "92d5f3", pink = "f5c2e7",
+        crust = "000306", mantle = "03070c", base = "070c12",
+        surface0 = "1c4f86", surface1 = "245f9e", overlay = "3d7fc4",
+        subtext = "66cfff", text = "80e8ff", rosewater = "ff9a1f",
+        red = "ff1f4f", peach = "ff8c00", yellow = "ffe814",
+        green = "39ff14", teal = "00ffd5", sapphire = "00d4ff",
+        blue = "5c9fff", lavender = "ff9a1f", mauve = "66f5ff", pink = "ff44cc",
         mode = "dark",
     }
 end
 
 local c = palette()
 
--- The window opacity chosen in lucent-config, { active = 0.9, inactive = 0.8 }.
--- opacity.lua is generated and does not exist until it has been changed there,
--- so a missing file is the ordinary case and means the values below.
--- rules.lua reads it too: see its transparency section.
+-- Written by lucent-config once the opacity is changed there, with active,
+-- inactive or both. rules.lua reads it too.
 local has_opacity, opacity = pcall(require, "opacity")
 if not has_opacity or type(opacity) ~= "table" then opacity = {} end
 
--- The inactive window border: a theme's optional `border`, else surface0.
--- colors.lua written before the key existed has none.
+-- A colors.lua written by an older theme.sh has no border.
 local border = c.border or c.surface0
 
--- hyprlang wrote colours as rgb(hex); the Lua API takes the same string form.
 local function rgb(hex) return "rgb(" .. hex .. ")" end
 
 hl.config({
@@ -73,20 +65,14 @@ hl.config({
         -- Opaque under a light theme: see rules.lua's transparency section.
         inactive_opacity = opacity.inactive or (c.mode == "light" and 1.0 or 0.96),
 
-        -- Lighter on a light theme. Black at two thirds is all but invisible
-        -- against a dark scheme and a heavy smudge against a light one, so a
-        -- light theme gets a fainter, tighter shadow, nearer GNOME's.
+        -- Black that is all but invisible on a dark theme is a heavy smudge on
+        -- a light one, which gets a fainter, tighter shadow.
         shadow = {
             enabled      = true,
             range        = c.mode == "light" and 14 or 20,
             render_power = 3,
-            -- Not from the palette. This was c.crust, which is the darkest
-            -- colour in a dark theme and the lightest-but-one in a light
-            -- theme — so on Catppuccin Latte every window got a pale halo
-            -- rather than a shadow. A shadow is the absence of light; it does
-            -- not take the scheme's colour. Black at the same alpha is
-            -- indistinguishable from crust on the dark themes, where crust is
-            -- already all but black.
+            -- Not from the palette: every colour in a light theme that could
+            -- serve is pale, and gives a halo.
             color        = c.mode == "light" and "rgba(00000030)" or "rgba(000000aa)",
             offset       = { 0, c.mode == "light" and 2 or 4 },
         },

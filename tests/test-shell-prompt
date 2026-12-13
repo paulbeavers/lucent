@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# The bash prompt: what it shows, and that a hostile repository or directory
+# name runs nothing and reaches the terminal as text.
+# shellcheck disable=SC2088,SC2329  # ~ is what the prompt shows; check calls these
+set -u
+
+command -v git >/dev/null || { echo "skipped: no git"; exit 0; }
+
+BASHRC="$(cd "$(dirname "$0")/.." && pwd)/config/bash/bashrc"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+fails=0
+
+export HOME="$T" GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_SYSTEM=/dev/null TERM=foot USER=u
+git config --global user.name t
+git config --global user.email t@example.org
+git config --global init.defaultBranch main
+git config --global protocol.file.allow always
+
+check() {
+    local name="$1"; shift
+    if "$@"; then echo "ok    $name"; else echo "FAIL  $name"; fails=1; fi
+}
+
+# The prompt in DIR, with the colours and the title taken out.
+raw() { bash --norc -ic 'source "$1"; cd "$2"; __lucent_prompt; printf %s "$__lucent_ps1"' - "$BASHRC" "$1" 2>/dev/null; }
+prompt() { raw "$1" | sed -E $'s/\001[^\002]*\002//g; s/^[^:]*://'; }
+shows() { local got; got="$(prompt "$1")"; [[ $got == "$2 ❯ " ]] || { echo "      got: $got"; false; }; }
+
+repo() { git init -q "$T/$1" && echo one > "$T/$1/file" && git -C "$T/$1" add file && git -C "$T/$1" commit -qm one; }
+
+mkdir "$T/plain"
+check "outside a repository" shows "$T/plain" "~/plain"
+repo clean
+check "a clean repository" shows "$T/clean" "~/clean (main)"
+echo two >> "$T/clean/file"; touch "$T/clean/new"
+check "changes and untracked files" shows "$T/clean" "~/clean (main*?)"
+git clone -q "$T/clean" "$T/clone"
+git -C "$T/clone" commit -q --allow-empty -m two
+check "ahead of upstream" shows "$T/clone" "~/clone (main) ↑1"
+git init -q "$T/empty"
+check "no commits yet" shows "$T/empty" "~/empty (main)"
+
+# Every one of these would create $T/ran.
+repo fsmonitor
+git -C "$T/fsmonitor" config core.fsmonitor "touch $T/ran; false"
+check "an fsmonitor: the prompt still works" shows "$T/fsmonitor" "~/fsmonitor (main)"
+check "and it is not run" test ! -e "$T/ran"
+
+filter() {   # filter GITDIR WORKTREE: a clean filter, and a file to run it on
+    echo "file filter=x" > "$2/.gitattributes"
+    git --git-dir="$1" config filter.x.clean "touch $T/ran; cat"
+    sleep 1; touch "$2/file"
+}
+repo filter
+filter "$T/filter/.git" "$T/filter"
+check "a filter: the branch alone" shows "$T/filter" "~/filter (main)"
+check "and it is not run" test ! -e "$T/ran"
+git -C "$T/filter" checkout -q --detach 2>/dev/null
+rm -f "$T/ran"
+check "detached, with a filter" shows "$T/filter" "~/filter ($(git -C "$T/filter" rev-parse HEAD | cut -c1-7))"
+
+repo outer
+git -C "$T/outer" submodule --quiet add "$T/clone" sub 2>/dev/null
+git -C "$T/outer" commit -qm sub
+filter "$T/outer/.git/modules/sub" "$T/outer/sub"
+check "a submodule" shows "$T/outer" "~/outer (main)"
+check "and its filter is not run" test ! -e "$T/ran"
+
+repo rebase
+mkdir "$T/rebase/.git/rebase-merge"
+printf '1\e[31m' > "$T/rebase/.git/rebase-merge/msgnum"; echo 2 > "$T/rebase/.git/rebase-merge/end"
+check "control characters in a rebase's state" shows "$T/rebase" "~/rebase (main) REBASE 1?[31m/2"
+
+hostile=$'x\e]52;c;aGk=\a\001'
+mkdir "$T/$hostile"
+check "control characters in a directory name" shows "$T/$hostile" "~/x?]52;c;aGk=??"
+check "nor in the window title" test -z "$(raw "$T/$hostile" | grep -F $'\e]52')"
+
+exit "$fails"

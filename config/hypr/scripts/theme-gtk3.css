@@ -1,0 +1,308 @@
+
+/* ── windows and their parts ─────────────────────────────────────────────── */
+.background:not(#window) {
+  background-color: @lucent_base;
+  color: @lucent_text;
+}
+
+.background:not(#window) headerbar,
+.background:not(#window) .titlebar,
+.background:not(#window) menubar,
+.background:not(#window) toolbar,
+.background:not(#window) .toolbar,
+.background:not(#window) .inline-toolbar,
+.background:not(#window) statusbar,
+.background:not(#window) .statusbar,
+.background:not(#window) actionbar,
+.background:not(#window) searchbar {
+  background-color: @lucent_mantle;
+  background-image: none;
+  color: @lucent_text;
+  border-color: @lucent_surface0;
+  box-shadow: none;
+}
+
+.background:not(#window) scrolledwindow,
+.background:not(#window) viewport,
+.background:not(#window) .view,
+.background:not(#window) iconview,
+.background:not(#window) treeview,
+.background:not(#window) textview text,
+.background:not(#window) list,
+.background:not(#window) row {
+  background-color: @lucent_base;
+  color: @lucent_text;
+}
+
+.background:not(#window) .sidebar,
+.background:not(#window) .sidebar .view,
+.background:not(#window) .sidebar row,
+.background:not(#window) placessidebar,
+.background:not(#window) placessidebar row,
+.background:not(#window) stacksidebar,
+.background:not(#window) stacksidebar row,
+.background:not(#window) .shortcuts-pane,
+.background:not(#window) .shortcuts-pane .view {
+  background-color: @lucent_mantle;
+  color: @lucent_subtext;
+}
+
+.background:not(#window) .view:selected,
+.background:not(#window) iconview:selected,
+.background:not(#window) treeview:selected,
+.background:not(#window) row:selected,
+.background:not(#window) flowboxchild:selected,
+.background:not(#window) .sidebar .view:selected,
+.background:not(#window) .sidebar row:selected,
+.background:not(#window) placessidebar row:selected,
+.background:not(#window) stacksidebar row:selected,
+.background:not(#window) .shortcuts-pane .view:selected,
+.background:not(#window) entry selection,
+.background:not(#window) textview text selection,
+.background:not(#window) label selection {
+  background-color: @lucent_mauve;
+  color: @lucent_crust;
+}
+
+.background:not(#window) treeview header button {
+  background-color: @lucent_mantle;
+  background-image: none;
+  color: @lucent_subtext;
+  border-color: @lucent_surface0;
+  box-shadow: none;
+}
+
+.background:not(#window) separator {
+  background-color: @lucent_surface0;
+}
+
+/* GtkPaned's handle is several pixels wide, and a status bar beside a sidebar
+   leaves its foot showing: filled to match, with a 1px line on its edge. */
+.background:not(#window) paned > separator {
+  background-color: @lucent_mantle;
+  background-image: linear-gradient(@lucent_surface0, @lucent_surface0);
+  background-size: 1px 100%;
+  background-repeat: no-repeat;
+  background-position: left;
+}
+
+.background:not(#window) frame > border,
+.background:not(#window) .frame {
+  border-color: @lucent_surface0;
+}
+
+.background:not(#window) link,
+.background:not(#window) *:link {
+  color: @lucent_mauve;
+}
+
+.background:not(#window) label:disabled {
+  color: @lucent_overlay;
+}
+
+/* ── entries ──────────────────────────────────────────────────────────────── */
+.background:not(#window) entry,
+.background:not(#window) spinbutton:not(.vertical) {
+  background-color: @lucent_crust;
+  background-image: none;
+  color: @lucent_text;
+  border-color: @lucent_surface0;
+  box-shadow: none;
+}
+
+.background:not(#window) entry:focus,
+.background:not(#window) spinbutton:focus:not(.vertical) {
+  border-color: @lucent_mauve;
+  box-shadow: inset 0 0 0 1px @lucent_mauve;
+}
+
+/* ── buttons ──────────────────────────────────────────────────────────────── */
+.background:not(#window) button {
+  background-color: @lucent_surface0;
+  background-image: none;
+  color: @lucent_text;
+  border-color: @lucent_surface0;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+}
+
+.background:not(#window) button:hover {
+  background-color: @lucent_surface1;
+  border-color: @lucent_surface1;
+}
+
+/* Flat buttons — toolbars, header bars, sidebars, path bars — stay flat. */
+.background:not(#window) button.flat,
+.background:not(#window) headerbar button,
+.background:not(#window) toolbar button,
+.background:not(#window) .toolbar button,
+.background:not(#window) .inline-toolbar button,
+.background:not(#window) .sidebar button,
+.background:not(#window) .path-bar button,
+.background:not(#window) .path-bar-button,
+.background:not(#window) notebook > header button {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.background:not(#window) button.flat:hover,
+.background:not(#window) headerbar button:hover,
+.background:not(#window) toolbar button:hover,
+.background:not(#window) .toolbar button:hover,
+.background:not(#window) .inline-toolbar button:hover,
+.background:not(#window) .sidebar button:hover,
+.background:not(#window) .path-bar button:hover,
+.background:not(#window) .path-bar-button:hover,
+.background:not(#window) notebook > header button:hover {
+  background-color: @lucent_surface0;
+}
+
+.background:not(#window) button:active,
+.background:not(#window) button:checked,
+.background:not(#window) button.suggested-action {
+  background-color: @lucent_mauve;
+  border-color: @lucent_mauve;
+  color: @lucent_crust;
+}
+
+.background:not(#window) button.destructive-action {
+  background-color: @lucent_red;
+  border-color: @lucent_red;
+  color: @lucent_crust;
+}
+
+.background:not(#window) button:disabled {
+  background-color: transparent;
+  color: @lucent_overlay;
+}
+
+/* ── checks, radios, switches, sliders, bars ─────────────────────────────── */
+.background:not(#window) check,
+.background:not(#window) radio {
+  background-color: @lucent_crust;
+  background-image: none;
+  border: 1px solid @lucent_surface1;
+  color: @lucent_crust;
+  box-shadow: none;
+}
+
+.background:not(#window) check:checked,
+.background:not(#window) check:indeterminate,
+.background:not(#window) radio:checked {
+  background-color: @lucent_mauve;
+  border-color: @lucent_mauve;
+  color: @lucent_crust;
+}
+
+.background:not(#window) switch {
+  background-color: @lucent_surface0;
+  background-image: none;
+  border-color: @lucent_surface0;
+  color: @lucent_text;
+}
+
+.background:not(#window) switch:checked {
+  background-color: @lucent_mauve;
+  border-color: @lucent_mauve;
+  color: @lucent_crust;
+}
+
+.background:not(#window) switch slider,
+.background:not(#window) scale slider {
+  background-color: @lucent_text;
+  background-image: none;
+  border-color: @lucent_surface1;
+  box-shadow: none;
+}
+
+.background:not(#window) scale trough,
+.background:not(#window) progressbar trough,
+.background:not(#window) levelbar trough {
+  background-color: @lucent_surface0;
+  background-image: none;
+  border-color: @lucent_surface0;
+}
+
+.background:not(#window) scale highlight,
+.background:not(#window) progressbar progress,
+.background:not(#window) levelbar block.filled {
+  background-color: @lucent_mauve;
+  background-image: none;
+  border-color: @lucent_mauve;
+}
+
+/* ── tabs and scrollbars ─────────────────────────────────────────────────── */
+.background:not(#window) notebook > header {
+  background-color: @lucent_mantle;
+  border-color: @lucent_surface0;
+}
+
+.background:not(#window) notebook > header tab {
+  color: @lucent_subtext;
+}
+
+.background:not(#window) notebook > header tab:checked {
+  color: @lucent_text;
+  box-shadow: inset 0 -3px @lucent_mauve;
+}
+
+.background:not(#window) notebook > stack:not(:only-child) {
+  background-color: @lucent_base;
+}
+
+.background:not(#window) scrollbar {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.background:not(#window) scrollbar slider {
+  background-color: @lucent_surface1;
+}
+
+.background:not(#window) scrollbar slider:hover {
+  background-color: @lucent_overlay;
+}
+
+.background:not(#window) .rubberband,
+.background:not(#window) rubberband {
+  background-color: alpha(@lucent_mauve, 0.25);
+  border: 1px solid @lucent_mauve;
+}
+
+/* ── menus, popovers, tooltips ────────────────────────────────────────────── */
+.background:not(#window) menu,
+.background:not(#window) .menu,
+.background:not(#window) .context-menu,
+popover.background:not(#window),
+tooltip.background:not(#window) {
+  background-color: @lucent_mantle;
+  color: @lucent_text;
+  border: 1px solid @lucent_surface0;
+}
+
+.background:not(#window) menu menuitem,
+.background:not(#window) .menu menuitem {
+  color: @lucent_text;
+}
+
+.background:not(#window) menu menuitem:hover,
+.background:not(#window) .menu menuitem:hover,
+.background:not(#window) menubar > menuitem:hover {
+  background-color: @lucent_mauve;
+  color: @lucent_crust;
+}
+
+.background:not(#window) menu menuitem:disabled,
+.background:not(#window) .menu menuitem:disabled {
+  color: @lucent_overlay;
+}
+
+.background:not(#window) menu separator,
+.background:not(#window) .menu separator {
+  background-color: @lucent_surface0;
+}
+
+tooltip.background:not(#window) * {
+  color: @lucent_text;
+}

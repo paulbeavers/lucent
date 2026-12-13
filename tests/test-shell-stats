@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# scripts/stats.sh against a made-up /sys, and that the shell draws no text as
+# markup except where it asks to.
+set -u
+
+SHELL_DIR="$(cd "$(dirname "$0")/.." && pwd)/config/lucent-shell"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+fails=0
+
+check() {
+    local name="$1"; shift
+    if "$@"; then echo "ok    $name"; else echo "FAIL  $name"; fails=1; fi
+}
+
+sed "s#/sys/class#$T#" "$SHELL_DIR/scripts/stats.sh" > "$T/stats.sh"
+# put PATH VALUE
+put() { mkdir -p "$T/${1%/*}"; echo "$2" > "$T/$1"; }
+found() { sh "$T/stats.sh" | grep -E '^(temp|bat|ac) '; }
+
+check "a machine with no sensors prints none" test -z "$(found)"
+check "and still prints /proc" test "$(sh "$T/stats.sh" | grep -cE '^(cpu |MemTotal:|  *lo:)')" -eq 3
+
+put hwmon/hwmon0/name nvme;      put hwmon/hwmon0/temp1_input 30000
+put hwmon/hwmon1/name coretemp;  put hwmon/hwmon1/temp1_input 50000
+put hwmon/hwmon1/temp10_input 41000
+check "the temperature is the CPU package's" test "$(found)" = "temp 50000"
+
+put power_supply/hidpp_battery_0/type Battery; put power_supply/hidpp_battery_0/scope Device
+put power_supply/hidpp_battery_0/capacity 8
+check "a wireless mouse is not the battery" test "$(found)" = "temp 50000"
+put power_supply/BAT0/type Battery; put power_supply/BAT0/capacity 80
+put power_supply/BAT0/status "Not charging"
+put power_supply/AC/type Mains; put power_supply/AC/online 1
+check "the laptop's own is" test "$(found)" = $'temp 50000\nac 1\nbat 80 Not charging'
+
+check "all text goes through Label.qml" test -z "$(grep -lE '^ *Text \{' "$SHELL_DIR"/*.qml | grep -v '/Label\.qml$')"
+
+exit "$fails"

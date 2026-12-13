@@ -1,43 +1,39 @@
 #!/usr/bin/env bash
-# Keep ~/starch's submodule pointing at whatever was just committed here.
+# Moves starch's submodule pin to what was just committed here, and pushes both. The
+# ISO is built from the submodule, so without this a commit silently misses it.
 #
-# ~/lucent and ~/starch/lucent are separate clones of the same
-# repo. The ISO is built from the submodule, so a commit here reaches a build
-# only once the pin moves — and forgetting that has already shipped an ISO
-# missing the change it was built for, twice.
+# Only when both repos are on main: a release branch's commit is a fix for something
+# already shipped, and pinning main to it would drag the next release backwards.
 #
-# Only on main, and only when starch is on main. A commit on a release branch
-# such as 2026-09 is a fix for a release that has already shipped; pinning main
-# to it would drag the next release backwards onto a maintenance commit. If you
-# want a release branch's commit in a release branch of starch, do it there by
-# hand — deliberately, which is the point.
-#
-# Never fails the commit: a hook that can block committing is worse than one
-# that occasionally cannot reach the network.
+# It never fails the commit. starch is expected beside the checkout or worktree that
+# was committed in, and without one nothing is pushed; STARCH_REPO names another.
 set -uo pipefail
-# Sibling of this repo by default, so a clone anywhere works. Override with
-# STARCH_REPO when the two are not side by side.
-STARCH="${STARCH_REPO:-$(cd "$(git rev-parse --show-toplevel)/../starch" 2>/dev/null && pwd)}"
-[[ -n ${STARCH:-} ]] || exit 0
-[[ -d $STARCH/.git ]] || exit 0
 
 branch="$(git rev-parse --abbrev-ref HEAD)"
+sha="$(git rev-parse HEAD)"
+subject="$(git log -1 --format=%s)"
+cd "$(git rev-parse --show-toplevel)" || exit 0
+# In a worktree git exports GIT_DIR, which would make every command in starch act on
+# this repository.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+
+STARCH="${STARCH_REPO:-$PWD/../starch}"
+[[ -d $STARCH/.git ]] || exit 0
+
 if [[ $branch != main ]]; then
     echo "post-commit: on '$branch', not main — leaving starch's pin alone" >&2
     exit 0
 fi
-
-sha="$(git rev-parse HEAD)"
-subj="$(git log -1 --format=%s)"
 
 {
     git push -q origin HEAD 2>/dev/null \
         || echo "post-commit: could not push lucent; the bump below may not resolve for anyone else"
 
     cd "$STARCH" || exit 0
-    sbranch="$(git rev-parse --abbrev-ref HEAD)"
-    if [[ $sbranch != main ]]; then
-        echo "post-commit: starch is on '$sbranch', not main — not moving its pin"
+    starch_branch="$(git rev-parse --abbrev-ref HEAD)"
+    if [[ $starch_branch != main ]]; then
+        echo "post-commit: starch is on '$starch_branch', not main — not moving its pin"
         exit 0
     fi
 
@@ -52,13 +48,11 @@ subj="$(git log -1 --format=%s)"
         echo "post-commit: starch pin already at ${sha:0:7}"
         exit 0
     fi
-    # Only the pin: anything else already staged in starch is not this hook's
-    # to commit.
+    # The pathspec keeps anything else staged in starch out of the commit.
     git add lucent
-    # The pathspec goes last: git reads everything after `--` as a path.
-    git commit -q -m "Bump lucent: $subj" \
+    git commit -q -m "Bump lucent: $subject" \
         -m "Recorded automatically by lucent's post-commit hook." -- lucent \
-        && echo "post-commit: starch pin -> ${sha:0:7} ($subj)"
+        && echo "post-commit: starch pin -> ${sha:0:7} ($subject)"
     git push -q origin HEAD 2>/dev/null || echo "post-commit: starch commit made but not pushed"
 } >&2
 exit 0

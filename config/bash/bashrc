@@ -5,11 +5,8 @@
 # keeps this file up to date, backing up anything it replaces. So a change
 # of your own belongs in ~/.bashrc, after that line, where it wins.
 #
-# Everything a distribution's own ~/.bashrc does — /etc/bashrc on Fedora,
-# completion on Ubuntu, PATH — has already happened by the time this runs.
-#
-# Every optional tool is guarded, so a machine missing one loses that
-# feature instead of printing an error at every new shell.
+# Every optional tool is guarded: a missing one costs that feature, not an
+# error at every new shell.
 
 [[ $- == *i* ]] || return 0
 
@@ -98,9 +95,9 @@ fi
 # ahead of / behind upstream, and any merge, rebase or cherry-pick in
 # progress.
 #
-# PS1 is only ever '${__lucent_ps1}'. Bash expands a variable in PS1 once
-# and does not re-read the result, so a branch named '$(rm -rf ~)' prints
-# as text. Putting it into PS1 directly would run it. That is also why the
+# The directory and the repository may be someone else's, so nothing in them is
+# run. PS1 is only ever '${__lucent_ps1}': bash does not expand the result
+# again, so a branch named '$(rm -rf ~)' prints as text. That is also why the
 # colours use \001/\002, which work inside a variable, rather than \[ \].
 
 __lucent_c() { printf '\001\e[%sm\002' "$1"; }
@@ -115,6 +112,21 @@ __lucent_magenta=$(__lucent_c 35)
 __lucent_cyan=$(__lucent_c 36)
 unset -f __lucent_c
 
+# git status for the prompt, without the commands a repository's own config can
+# have it run: an fsmonitor, a filter, a submodule's filter, or a fetch of
+# missing objects. There is no switch for filters, so a repository that defines
+# its own (git-crypt does) gets the branch alone, with no * or ?.
+__lucent_git_status() {
+    if git config --show-scope --name-only --get-regexp '^filter\.' 2>/dev/null \
+            | grep -qE '^(local|worktree)'; then
+        printf '# branch.head %s\n' "$(git symbolic-ref --short -q HEAD || echo '(detached)')"
+        printf '# branch.oid %s\n' "$(git rev-parse -q --verify HEAD)"
+        return
+    fi
+    GIT_NO_LAZY_FETCH=1 git --no-optional-locks -c core.fsmonitor=false \
+        status --porcelain=v2 --branch --ignore-submodules=dirty 2>/dev/null
+}
+
 # Sets __lucent_path and __lucent_git for the working directory.
 __lucent_git_state() {
     __lucent_git=
@@ -124,14 +136,10 @@ __lucent_git_state() {
         IFS= read -r gitdir
     } < <(git rev-parse --show-toplevel --absolute-git-dir 2>/dev/null)
 
-    __lucent_path=$PWD
-    if [[ $PWD == "$HOME" || $PWD == "$HOME"/* ]]; then
-        __lucent_path="~${PWD#"$HOME"}"
-    fi
-    __lucent_path=$__lucent_blue$__lucent_bold$__lucent_path$__lucent_reset
+    __lucent_path=$__lucent_blue$__lucent_bold$__lucent_cwd$__lucent_reset
     [[ -n $top ]] || return
 
-    local line head= oid= ahead=0 behind=0 dirty= untracked=
+    local line head='' oid='' ahead=0 behind=0 dirty='' untracked=''
     while IFS= read -r line; do
         case $line in
             '# branch.oid '*)  oid=${line#'# branch.oid '} ;;
@@ -143,7 +151,7 @@ __lucent_git_state() {
             '? '*)             untracked=1 ;;
             [12u]' '*)         dirty=1 ;;
         esac
-    done < <(git --no-optional-locks status --porcelain=v2 --branch 2>/dev/null)
+    done < <(__lucent_git_status)
 
     if [[ $head == '(detached)' ]]; then
         head=${oid:0:7}
@@ -163,6 +171,8 @@ __lucent_git_state() {
     elif [[ -f $gitdir/BISECT_LOG ]]; then
         op=BISECTING
     fi 2>/dev/null
+    # Both come from files in the repository.
+    head=${head//[[:cntrl:]]/?} op=${op//[[:cntrl:]]/?}
 
     __lucent_git=" $__lucent_magenta($head$__lucent_reset"
     [[ -n $dirty ]]     && __lucent_git+="$__lucent_yellow$__lucent_bold*$__lucent_reset"
@@ -174,19 +184,25 @@ __lucent_git_state() {
 }
 
 __lucent_prompt() {
+    # Control characters in a directory's name would reach the terminal.
+    local __lucent_cwd=$PWD
+    if [[ $PWD == "$HOME" || $PWD == "$HOME"/* ]]; then
+        __lucent_cwd="~${PWD#"$HOME"}"
+    fi
+    __lucent_cwd=${__lucent_cwd//[[:cntrl:]]/?}
     __lucent_git_state
 
     local who="$__lucent_green$__lucent_user@${HOSTNAME%%.*}$__lucent_reset:"
     local venv=
     if [[ -n ${VIRTUAL_ENV:-} ]]; then
-        venv="$__lucent_dim(${VIRTUAL_ENV##*/})$__lucent_reset "
+        venv=${VIRTUAL_ENV##*/}
+        venv="$__lucent_dim(${venv//[[:cntrl:]]/?})$__lucent_reset "
     fi
     local mark=❯
     (( EUID == 0 )) && mark='#'
 
     # The terminal's window title.
-    local title=${PWD/#"$HOME"/'~'}
-    __lucent_ps1=$'\001\e]0;'"$title"$'\a\002'
+    __lucent_ps1=$'\001\e]0;'"$__lucent_cwd"$'\a\002'
     __lucent_ps1+="$venv$who$__lucent_path$__lucent_git "
     __lucent_ps1+="$__lucent_green$mark$__lucent_reset "
 }

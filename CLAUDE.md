@@ -37,16 +37,15 @@ override four input settings without rewriting `input.lua`.
 
 **`settings.lua` is loaded last, which makes it useless for anything the
 hand-written modules *act on* rather than read.** Binds are the case in point:
-`keybinds.lua` registers all 134 of them when `hyprland.lua` requires it, long
+`keybinds.lua` registers all of them when `hyprland.lua` requires it, long
 before `settings.lua` exists. That is why the modifier lives in its own
 `keys.lua`, which `keybinds.lua` requires itself. Anything else that has to be
 decided before a module runs needs the same treatment.
 
 **Window opacity is `opacity.lua`, for the same reason and one more.**
 `rules.lua` drops foot's and thunar's own opacity when the file exists, since a
-rule multiplies the global value, and the Input page rewrites `settings.lua`
-from its own values alone, so anything else put there is lost on its next Apply.
-Like `keys.lua` below, it must never be added to `config/`.
+rule multiplies the global value, and it has to know that before `settings.lua`
+loads. Like `keys.lua` below, it must never be added to `config/`.
 
 **The modifier is a *trio*: `mod`, `alt` and `solo`.** `keybinds.lua` spells
 no modifier literally. Default is `mod=SUPER, alt=ALT, solo=ALT`; picking
@@ -149,21 +148,24 @@ the hardware, as every scaling question must be. Not visible from the code:
   Once out, the region is the content *plus* the strip: without the strip a
   pointer resting on the edge beside the floating dock left it, hid it,
   reached the strip and showed it again, forever.
-- **A drag in the dock holds refreshes, like the menu.** The Repeater
-  rebuilds every button on any list change, so a drag only draws offsets and
-  saves on release. Held refreshes stop window events, not launch timeouts
-  or new desktop files, so `DockRow` drops a drag when its list changes
-  under it rather than leave `holdRefresh` stuck on.
+- **Dock buttons are kept by key** (`ScriptModel`), so a title that changes does
+  not rebuild the button being clicked. A drag draws offsets and saves on
+  release, and is dropped when its app is no longer where it was.
+- **The focused window comes from Hyprland's event**, not `focusHistoryID === 0`:
+  the history keeps its last window when the focus is on an empty workspace.
+- **All text is a `Label`**, which is plain text. Qt guesses the format
+  otherwise, and a window title could load an image or pass for a menu entry.
+- **`Sys` is the only sampler**, for the bars and the overview alike.
+  `SystemInfo`, `SystemHealth` and `ProcessList` run while the overview is open.
 - **Launching from a test runs the app.** `Apps.launch` executes the desktop
   file's command, so a headless test that launches anything needs a stub of
   that command on its PATH; an mpv test once left two players running. File
   reads from a QML test need `QML_XHR_ALLOW_FILE_READ=1`.
 - **Qt does not read GTK's icon theme.** `bar.sh` passes `QS_ICON_THEME` from
   gsettings at start; `bar.sh --theme` restarts the shell only when a theme
-  brought a different icon theme. Colours and the font are watched, but
-  theme.sh replaces those files by rename and FileView watches the file, not
-  the directory, so whether a switch recolours the running shell has not been
-  confirmed. SUPER+SHIFT+R always does.
+  brought a different icon theme. Colours and the font are watched; the watch
+  survives theme.sh replacing the files by rename on Quickshell 0.3.2, and has
+  not been checked on 0.2.1. SUPER+SHIFT+R always works.
 - **It dispatches through `hyprctl`, in Lua**, not quickshell's
   `Hyprland.dispatch`: 0.3 knows about Lua configs, 0.2.1 (Fedora 44's)
   does not. The workspace row is one Repeater.
@@ -271,7 +273,7 @@ package from the next release, pinned by hash in `QUICKSHELL_SHA256`, without it
 crash handler because `libcpptrace-dev` is the one build dependency 26.04 lacks. It
 is a real `.deb`, the build dependencies are removed afterwards (suggests ignored, or
 `xml-core` keeps `debhelper`), and a failure stops the install after that clean-up,
-so a re-run retries. Its log is `/tmp/lucent-quickshell-build.log`. Two costs: a
+so a re-run retries. Its log is `/tmp/lucent-quickshell-XXXXXX.log`. Two costs: a
 superseded source leaves the pool, which turns that URL into a 404 and a fresh install
 into a refusal until `QUICKSHELL_DSC` is moved on; and it depends on `qt6-base-private-abi` and `qt6-declarative-private-abi`,
 so a Qt ABI update in `resolute-updates` needs a rebuild. A release that packages
@@ -389,16 +391,23 @@ the splash lives in starch, which owns the machines it installs. It used to live
 here, and on Fedora that meant a desktop install replacing the distro's boot
 theme and rebuilding every initramfs.
 
-**starch reads the package lists out of this file.** Its `extract-packages.sh`
-takes `^PKGS_...=(` through `^)` with sed, so the Arch arrays must stay at
-column 0, and anything between them — the sed range runs past one-line arrays
-to the next column-0 `)` — is evaluated there with `set -u` and no `DISTRO`.
-That is why both the Fedora and the Ubuntu override blocks are indented and
-test `${DISTRO:-}` rather than `$DISTRO`: they are inside the swallowed range
-and get evaluated by starch too. After touching any of them, check the ISO list
-did not move:
+**starch sources `lib/packages-arch.sh`**, for the medium's offline repository,
+and `lib/broadcom-ids.sh`, on the medium. Both hold arrays and nothing else, so
+that they can be sourced anywhere. A package an Arch machine may ask for has to
+be in the first, or an offline install fails.
 
-    diff <(cd ../starch && ./extract-packages.sh) <previous output>
+`install.sh` is the options and the order of steps; `lib/` does the work, with one
+`packages-` and one `system-` file per distribution. A new top-level entry here
+has to be named in starch's `build.sh`, which stops until it is.
+
+**`gpu.lua` and `keyboard.lua` carry a checksum of themselves.** While it matches
+nobody has edited the file and a run may rewrite it; once it does not, the file is
+the user's. One without a checksum, from 26.12, counts as unedited when its code
+is what that version generated.
+
+**NVIDIA's open driver needs Turing or newer**, and its package blacklists
+nouveau, so one older card in the machine keeps it on nouveau and Mesa. A driver
+that is already there is never removed.
 
 Idempotent by design: a second run detects that packages and services are in
 place and becomes a config sync, and asks for root only for what changed. It
@@ -464,8 +473,13 @@ GNOME's design language and resists being overridden.
 - It is themed from `~/.config/lucent/colors.css`, the palette `theme.sh`
   renders for the shell too, watched via a monitor on the *directory* — `theme.sh` moves a temp
   file into place, so a watch on the old inode goes deaf after one switch.
-- It never edits a hand-written config. It owns `monitors.lua`,
-  `hypridle.conf`, `settings.lua`, `keys.lua` and `opacity.lua`, rewrites them whole and keeps a `.bak`.
+- It never edits a hand-written config. It owns `hypridle.conf`, `settings.lua`,
+  `keys.lua` and `opacity.lua`, and rewrites them whole. `monitors.lua` is edited
+  in place (`monitors.py`), because nwg-displays writes it too and it has rules
+  for screens that are not connected. `.bak` is the last file the app did not
+  write itself. `hypridle.conf` has the same `general` block as
+  `defaults/hypr/hypridle.conf`, and a test compares them.
+- hypridle runs even with every timeout off: it is what locks before a sleep.
   Outside the home directory it owns one file,
   `/etc/systemd/logind.conf.d/10-lucent-lid.conf`, written through pkexec.
 - Its own record of choices, `~/.config/lucent/settings.json`, holds only
@@ -584,9 +598,7 @@ any unknown key or section.
 IPC call that answers "ok" whether or not it has a surface to paint on, and
 0.8.4 has no verb to ask what it is showing — so a bare desktop could not be
 told from a working one, and three rounds of timeout tuning chased a race that
-may never have been the problem. On install media it never answered at all:
-`/tmp/wallpaper.log` read "did not answer in 10s" and then "would not accept",
-after twenty seconds of waiting, on every boot.
+may never have been the problem.
 
 swaybg takes the image as an argument. No daemon, no socket, no ordering —
 `autostart.lua` calls `wallpaper.sh --restore` and nothing has to be waited
@@ -594,7 +606,7 @@ for. Changing wallpaper replaces the process: start the new one, then kill the
 old, so the bare compositor never shows between them.
 
 Two things from that episode are worth keeping. `wallpaper.sh` still writes a
-line to `/tmp/wallpaper.log`, because a wallpaper that does not appear leaves no
+line to `$XDG_RUNTIME_DIR/lucent-wallpaper.log`, because a wallpaper that does not appear leaves no
 other trace on the machine it happened on. And a VM cannot test any of this:
 `-vga std` gives no usable GL, so hyprpaper could not paint there by any route,
 and I read its "no target" message as a config mismatch when it meant "no
@@ -612,8 +624,14 @@ hyprlock again for as long as `hyprctl locked` says `true`, which needs
 `misc.allow_session_lock_restore`. It asks Hyprland rather than reading the exit
 status, because hyprlock exiting without an unlock is the same problem however it
 exits, and it pauses first because an unlock may not be handled yet when hyprlock
-exits. hyprlock also fades out for some seconds after an unlock, so `locked` goes
-`false` while it is still running.
+exits. No answer is not "unlocked": it asks again for as long as the compositor
+lives. hyprlock also fades out for some seconds after an unlock, so `locked` goes
+`false` while it is still running, and a lock asked for in that time waits for it
+to finish rather than being dropped.
+
+hypridle's `inhibit_sleep = 3` holds a sleep until the session is locked. Its
+default does that only when `lock_cmd` contains the word "hyprlock", which it no
+longer does. `pidof hyprlock` is not the test to put back: it sees other users'.
 
 Test against a nested compositor, which leaves your own session alone: run
 `Hyprland -c FILE` from a session, point `HYPRLAND_INSTANCE_SIGNATURE` and
@@ -646,8 +664,7 @@ after, and reset it afterwards: the tally is the real account's.
 
 ## Broadcom: check the kernel's table, not a datasheet
 
-The `wl` card list in `install.sh` (a `case` pattern in the Broadcom detection)
-and in `installer/broadcom-live` is the list of cards the
+`WL_IDS` in `lib/broadcom-ids.sh` is the list of cards the
 in-kernel drivers *cannot* drive. Two were wrong — 43ba (BCM43602) and 43a3
 (BCM4350) — and brcmfmac claims both outright and ships their firmware, so
 listing them blacklisted the driver that works and loaded `wl`, which cannot
@@ -671,9 +688,9 @@ of the box; Hyprland did not, in four ways.
 said `highrr`, and a virtual display advertises thirty-odd modes all near
 60Hz, so that picked 1600x1200 for a 2936x1846 window and the host
 pillarboxed the 4:3 frame. The Mac draws the cursor, which is why it could go
-into the bars. On a virtual GPU `install.sh` now writes `preferred` — the
-mode that matches the host window, and the one it already worked the scale
-out from. Real hardware still gets `highrr`.
+into the bars. `install.sh` writes `preferred`, the mode it works the scale out
+from. Not `highrr` on real hardware either: it sorts by refresh rate first, so a
+4K 60Hz monitor that also lists 1024x768 at 75Hz starts in that.
 
 **Two cursors, and a pointer that never changed shape.** virtio-gpu only
 exposes a cursor plane to an *atomic* client that sets the hotspot client cap.
@@ -770,9 +787,16 @@ Still open, as of 2026-10-18:
   lucent-config, looks sharp on the machine this was worked out on.
 - **`prlcc` does not run under Hyprland** — it is Parallels Tools' X11 session
   helper — so clipboard sharing with the Mac probably does not work. Untested.
-- lucent-config writes an explicit mode such as `2936x1846@59.98`, which
-  stops following the host window if it is resized, and once wrote
-  `1600x1200@60.32`, a rate that mode does not have. Not looked into.
+- A mode picked in lucent-config is an explicit one such as `2936x1846@59.98`,
+  which stops following the host window if it is resized. Changing only the
+  scale leaves `preferred` in place.
+
+## Tests
+
+`tests/run`, which GitHub runs on every push with shellcheck. They use scratch
+directories and stand-ins and leave the session alone; `test-shell-dock` runs the
+real shell offscreen. What they cannot see is a real screen, a suspend, PAM, or
+anything on Fedora and Ubuntu.
 
 ## Releases
 
@@ -795,11 +819,11 @@ happened twice before the hook existed.
     ./tools/git-hooks/install
 
 `tools/git-hooks/post-commit` is the tracked copy. It finds starch as a sibling
-of this repo; set `STARCH_REPO` if they are not side by side. It acts only when
+of this repo, from a worktree too; set `STARCH_REPO` if they are not side by side. It acts only when
 both repos are on `main`.
 
 ## Do not run sudo from a tool call
 
 There is no TTY, so sudo cannot prompt, and PAM counts each failure. With
 `deny=3` three calls in one chain lock the user out of sudo for ten minutes.
-Hand them the command — `./install.sh --configs-only` makes nine sudo calls.
+Hand them the command — `./install.sh --configs-only` makes several.

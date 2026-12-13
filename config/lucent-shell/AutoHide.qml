@@ -1,6 +1,5 @@
-// Whether an auto-hiding dock or panel is out: at once when the pointer
-// reaches it, 400ms after the pointer leaves, and never while it is in use
-// (a menu open, an icon being dragged). With `active` false it is always out.
+// Whether an auto-hiding dock or panel is out. It stays out while it is in use
+// (`busy`: a menu open, an icon being dragged), and always with `active` false.
 
 import QtQuick
 

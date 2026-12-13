@@ -4,27 +4,13 @@
 --     luajit tools/keymap-dump.lua config/hypr SUPER     -- force the default
 --     luajit tools/keymap-dump.lua config/hypr ALT       -- force ALT leading
 --
--- Exits 1 if two binds resolve to the same combination, which is the whole
--- reason this exists. The modifiers are a trio (see keybinds.lua): SUPER leads
--- with ALT as the secondary by default, and in ALT mode ALT leads with CTRL as
--- the secondary. The wrong way to implement that collapses eleven binds onto
--- combinations already in use -- without Hyprland saying a word about any of
--- them. ALT mode must also bind nothing with SUPER, which a Mac host keeps:
+-- Exits 1 if two binds resolve to the same combination, which Hyprland does not
+-- report. With ALT leading nothing may bind SUPER, which a Mac host keeps for
+-- itself:
 --
 --     luajit tools/keymap-dump.lua config/hypr ALT | grep SUPER   # empty
 --
--- Compare the two modes after touching keybinds.lua:
---
---     diff <(luajit tools/keymap-dump.lua config/hypr SUPER) \
---          <(luajit tools/keymap-dump.lua config/hypr ALT)
---
--- Modifiers are normalised into a set before comparison, the way Hyprland
--- turns them into a modmask. That matters: "ALT + ALT + H" and "ALT + H" are
--- different strings and the same bind, so comparing the text misses exactly
--- the collisions this is looking for.
---
--- Loads keybinds.lua against a stub `hl` rather than starting a compositor, so
--- it runs anywhere luajit does -- including over a checkout, with no session.
+-- It loads keybinds.lua against a stub `hl`, so it needs no session.
 
 local cfgdir = arg[1]
 local force = arg[2]
@@ -36,9 +22,7 @@ end
 
 package.path = cfgdir .. "/?.lua;" .. package.path
 
--- With a modifier forced, hand keybinds.lua a keys module instead of letting
--- it read one from disk -- so both modes can be checked without writing a
--- file into somebody's config.
+-- A forced modifier is a keys module of our own rather than a file on disk.
 if force then
     force = force:upper()
     if force ~= "SUPER" and force ~= "ALT" then
@@ -78,8 +62,7 @@ local function record(key)
     counts[k] = counts[k] + 1
 end
 
--- Every hl.dsp.* call returns something opaque and callable, so both
--- hl.dsp.window.close() and hl.dsp.focus({ ... }) go through unexamined.
+-- Every hl.dsp.* goes through unexamined.
 local function opaque()
     return setmetatable({}, {
         __call = function() return "dispatch" end,

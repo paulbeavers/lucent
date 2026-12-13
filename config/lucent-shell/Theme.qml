@@ -2,19 +2,9 @@ pragma Singleton
 
 // The palette and font, from the files theme.sh renders: ~/.config/lucent's
 // colors.css (which lucent-config reads too) and font.css, and the light or
-// dark mode from hypr/colors.lua. All three are watched, so a theme switch is
-// meant to recolour the shell without a restart.
-//
-// What is not established: theme.sh writes each of these to a temp file and
-// moves it into place, which gives the path a new inode. A plain file watch
-// (inotify, QFileSystemWatcher) can stay on the old inode and go deaf after
-// the first switch; lucent-config avoids that by watching the directory.
-// FileView offers only watchChanges on its own path — nothing in its API
-// watches a directory — and whether its watch survives a rename over the file
-// has not been checked. The safety net does not cover it: theme.sh calls
-// `bar.sh --theme`, which restarts the shell only when the icon theme changed.
-// So if a theme switch leaves the shell in the old colours, look here first;
-// SUPER+SHIFT+R (bar.sh --restart) rereads everything.
+// dark mode from hypr/colors.lua. All three are watched, so a theme switch
+// recolours the shell. theme.sh replaces them by rename, which Quickshell 0.3.2's
+// watch survives; 0.2.1's has not been checked.
 
 import QtQuick
 import Quickshell
@@ -47,10 +37,8 @@ Singleton {
         return Qt.rgba(k.r, k.g, k.b, a);
     }
 
-    // GTK_THEME for apps started from the shell, worked out at launch time:
-    // the shell keeps the environment it started with, so after a switch from
-    // dark to light everything it opened would come up dark until the next
-    // login. env.lua sets the same thing for Hyprland.
+    // GTK_THEME for apps the shell starts. Its own environment is from login, so
+    // it goes out of date when a switch changes between light and dark.
     function gtkTheme() {
         return mode === "light" ? "Adwaita" : "Adwaita:dark";
     }

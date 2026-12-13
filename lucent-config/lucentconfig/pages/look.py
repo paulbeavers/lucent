@@ -1,68 +1,51 @@
-"""Look — theme, wallpaper, cursor and font.
+"""Look — theme, wallpaper, window opacity, cursor and font size.
 
-Almost nothing here is implemented twice. theme.sh and wallpaper.sh already do
-this work, are already bound to the theme and wallpaper keys, and already know
-about every consumer of a palette — the bar and dock, foot, mako, wofi,
-hyprlock, GTK and Firefox. The page drives those scripts rather than reimplementing what they do, so there is
-one code path and it is the one that already worked.
+Themes and wallpapers are theme.sh's and wallpaper.sh's work; this page runs them.
 """
 
 import subprocess
 
-from .. import generate, hypr, paths, readback
+from gi.repository import Gtk
+
+from .. import generate, hypr, paths, proc, readback
 from ..widgets import Page, Row, button, dropdown, percent_slider
 
 CURSOR_SIZES = [16, 20, 24, 32, 40, 48, 64]
 FONT_SIZES = [9, 10, 11, 12, 13, 14, 16]
+DEFAULT_FONT = "Noto Sans 11"
 
-# The least the sliders offer. Below this a window is hard to find.
+# The least the sliders offer, in percent. Below this a window is hard to find.
 LOWEST_OPACITY = 30
 
-
-class _Failed:
-    """Stands in for a CompletedProcess when the command is not there at all.
-
-    theme.sh and wallpaper.sh live in the deployed config, so a checkout that
-    has never been installed does not have them — and an exception here took
-    the whole app down rather than the one page.
-    """
-
-    returncode = 1
-    stdout = ""
-    stderr = "not found"
+INTERFACE = "org.gnome.desktop.interface"
 
 
-def _run(args, **kw):
+def _gsettings(key, default):
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=20, **kw)
-    except (OSError, subprocess.TimeoutExpired):
-        return _Failed()
-
-
-def _check(out, what):
-    """Raise if a command failed, so Apply names it rather than saying "Applied."."""
-    if out.returncode != 0:
-        raise RuntimeError(f"{what}: {out.stderr.strip() or 'failed'}")
-
-
-def _gsettings(key, default=None):
-    out = _run(["gsettings", "get", "org.gnome.desktop.interface", key])
-    if out.returncode != 0:
+        return proc.run(["gsettings", "get", INTERFACE, key]).strip().strip("'") or default
+    except proc.Failed:
         return default
-    return out.stdout.strip().strip("'")
+
+
+def _set_gsettings(key, value):
+    proc.run(["gsettings", "set", INTERFACE, key, str(value)])
 
 
 def _themes():
     """(slug, display name) for every installed theme."""
-    out = _run([str(paths.THEME_SH), "--list"])
-    if out.returncode != 0:
+    try:
+        listed = proc.run([paths.THEME_SH, "--list"])
+    except proc.Failed:
         return []
-    rows = []
-    for line in out.stdout.splitlines():
-        slug, _, name = line.partition("\t")
-        if slug:
-            rows.append((slug.strip(), (name or slug).strip()))
-    return rows
+    return [tuple(line.split("\t", 1)) for line in listed.splitlines()]
+
+
+def _active(path):
+    """What theme.sh or wallpaper.sh recorded as in use."""
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
 
 
 def build(window):
@@ -80,11 +63,13 @@ def build(window):
         page.note(f"No themes found. Expected {paths.THEME_SH} to answer --list.")
 
     card = page.section("Wallpaper")
-    card.add(Row("Current", state.wallpaper_label(),
-                 state.wallpaper_path() or "Nothing recorded yet."))
-    card.add(Row("Choose", button("Pick a wallpaper…", on_click=state.pick_wallpaper),
+    wallpaper = _active(paths.ACTIVE_WALLPAPER)
+    current = Gtk.Label(label=wallpaper.rsplit("/", 1)[-1] or "—")
+    current.add_css_class("sc-dim")
+    card.add(Row("Current", current, wallpaper or "Nothing recorded yet."))
+    card.add(Row("Choose", button("Pick a wallpaper…", _wallpaper),
                  f"Opens the same picker as {readback.modifier()}+W."))
-    card.add(Row("Random", button("Surprise me", on_click=state.random_wallpaper)))
+    card.add(Row("Random", button("Surprise me", lambda: _wallpaper("--random"))))
 
     if state.read_opacity():
         card = page.section("Window opacity")
@@ -93,7 +78,7 @@ def build(window):
         card.add(Row("Inactive windows", state.opacity_control("inactive"),
                      "Every other window."))
         card.add(Row("Use the theme's own",
-                     button("Reset", on_click=state.reset_opacity),
+                     button("Reset", state.reset_opacity),
                      "Goes back to what the theme sets, where the terminal and "
                      "the file manager have values of their own."))
         page.note("What you choose here is kept when the theme changes and "
@@ -123,36 +108,36 @@ def build(window):
 class _LookState:
     def __init__(self, window):
         self.window = window
-        self.theme = None
-        self.cursor = None
-        self.font_size = None
         self.opacity = {}           # what the compositor is using, in percent
         self.opacity_touched = {}   # what has been moved and not applied
         self.opacity_sliders = {}
         self.syncing = False
 
+    def _menu(self, key, options, label, read, apply, describe, done=None):
+        """A dropdown that stages `apply(option)` unless it is already in use."""
+        def choose(index):
+            option = options[index]
+            if option == read():
+                self.window.unstage(key)
+            else:
+                self.window.stage(key, lambda: apply(option), describe(option), done)
+
+        return dropdown([label(option) for option in options],
+                        options.index(read()), choose)
+
     # ── theme ────────────────────────────────────────────────────────────────
     def theme_control(self, themes):
-        current = _run([str(paths.THEME_SH), "--current"]).stdout.strip()
-        slugs = [slug for slug, _name in themes]
-        index = slugs.index(current) if current in slugs else 0
-        self.theme = slugs[index]
-        return dropdown(
-            [name for _slug, name in themes],
-            selected=index,
-            on_change=lambda i: self._set_theme(slugs[i]),
-        )
-
-    def _set_theme(self, slug):
-        self.theme = slug
-        self.window.stage("look:theme", self._apply_theme, f"theme → {slug}")
-
-    def _apply_theme(self):
-        out = _run([str(paths.THEME_SH), "--set", self.theme])
-        if out.returncode != 0:
-            raise RuntimeError(out.stderr.strip() or "theme.sh failed")
-        # Light and dark themes have different opacities of their own.
-        self._sync_opacity()
+        names = dict(themes)
+        active = _active(paths.ACTIVE_THEME)
+        if active not in names:
+            names = {active: "—", **names}
+        return self._menu(
+            "look:theme", list(names), names.get,
+            read=lambda: _active(paths.ACTIVE_THEME),
+            apply=lambda slug: proc.run([paths.THEME_SH, "--set", slug], timeout=60),
+            describe=lambda slug: f"theme → {names[slug]}",
+            # Light and dark themes have opacities of their own.
+            done=self._sync_opacity)
 
     # ── opacity ──────────────────────────────────────────────────────────────
     def read_opacity(self):
@@ -165,10 +150,8 @@ class _LookState:
         return True
 
     def opacity_control(self, which):
-        slider = percent_slider(
-            self.opacity[which], LOWEST_OPACITY,
-            on_change=lambda v: self._set_opacity(which, v),
-        )
+        slider = percent_slider(self.opacity[which], LOWEST_OPACITY,
+                                lambda percent: self._set_opacity(which, percent))
         self.opacity_sliders[which] = slider
         return slider
 
@@ -176,18 +159,18 @@ class _LookState:
         if self.syncing:
             return
         self.opacity_touched[which] = percent
-        self.window.stage("look:opacity", self._apply_opacity, "window opacity")
+        self.window.stage("look:opacity", self._apply_opacity, "window opacity",
+                          self._opacity_applied)
 
     def _apply_opacity(self):
-        # Read again for the slider that was not moved: the theme may have
-        # changed since the page was drawn.
-        if not self.read_opacity():
-            raise RuntimeError("no compositor answered")
-        chosen = {**self.opacity, **self.opacity_touched}
-        generate.write(paths.OPACITY_LUA, generate.opacity_lua(
-            chosen["active"] / 100, chosen["inactive"] / 100))
-        self.opacity_touched.clear()
+        # A slider never moved stays out of the file, so it follows the theme.
+        touched = {which: percent / 100 for which, percent in self.opacity_touched.items()}
+        generate.write(paths.OPACITY_LUA,
+                       generate.opacity_lua({**readback.opacity(), **touched}))
         hypr.reload()
+
+    def _opacity_applied(self):
+        self.opacity_touched.clear()
         self._sync_opacity()
 
     def reset_opacity(self):
@@ -195,132 +178,69 @@ class _LookState:
         self._sync_opacity()
         if paths.OPACITY_LUA.exists():
             self.window.stage("look:opacity", self._apply_opacity_reset,
-                              "window opacity → the theme's own")
+                              "window opacity → the theme's own", self._opacity_applied)
         else:
             self.window.unstage("look:opacity")
 
     def _apply_opacity_reset(self):
         paths.OPACITY_LUA.unlink(missing_ok=True)
         hypr.reload()
-        self._sync_opacity()
 
     def _sync_opacity(self):
         """Move the sliders to what is in use, leaving any not yet applied."""
         if not self.read_opacity():
             return
         self.syncing = True
-        try:
-            for which, slider in self.opacity_sliders.items():
-                if which not in self.opacity_touched:
-                    slider.set_value(self.opacity[which])
-        finally:
-            self.syncing = False
-
-    # ── wallpaper ────────────────────────────────────────────────────────────
-    def wallpaper_path(self):
-        try:
-            return (paths.HYPR / ".active-wallpaper").read_text().strip()
-        except OSError:
-            return ""
-
-    def wallpaper_label(self):
-        from gi.repository import Gtk
-
-        path = self.wallpaper_path()
-        label = Gtk.Label(label=path.rsplit("/", 1)[-1] if path else "—")
-        label.add_css_class("sc-dim")
-        return label
-
-    def pick_wallpaper(self):
-        self._detach([str(paths.WALLPAPER_SH)])
-
-    def random_wallpaper(self):
-        self._detach([str(paths.WALLPAPER_SH), "--random"])
-
-    @staticmethod
-    def _detach(args):
-        """The picker is wofi and outlives this callback, so it is detached —
-        and a missing script says so rather than raising into the toolkit."""
-        try:
-            subprocess.Popen(
-                args,
-                start_new_session=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except OSError:
-            pass
+        for which, slider in self.opacity_sliders.items():
+            if which not in self.opacity_touched:
+                slider.set_value(self.opacity[which])
+        self.syncing = False
 
     # ── sizes ────────────────────────────────────────────────────────────────
     def cursor_control(self):
-        try:
-            current = int(_gsettings("cursor-size", "24"))
-        except (TypeError, ValueError):
-            current = 24
-        options = sorted(set(CURSOR_SIZES) | {current})
-        self.cursor = current
-        return dropdown(
-            [f"{v} px" for v in options],
-            selected=options.index(current),
-            on_change=lambda i: self._set_cursor(options[i]),
-        )
+        def read():
+            return int(_gsettings("cursor-size", "24"))
 
-    def _set_cursor(self, size):
-        self.cursor = size
-        self.window.stage("look:cursor", self._apply_cursor, f"cursor → {size}px")
-
-    def _apply_cursor(self):
-        _check(_run(["gsettings", "set", "org.gnome.desktop.interface",
-                     "cursor-size", str(self.cursor)]), "gsettings")
-        # Hyprland's own cursor is set separately from the GTK one, and only
-        # for this session. autostart.lua runs `hyprctl setcursor Adwaita
-        # $XCURSOR_SIZE` at its top level, so every reload puts it back to
-        # env.lua's 24 — and settings.lua cannot change that: it loads after
-        # autostart.lua, whose set_cursor has already been started with the
-        # environment env.lua left, so an hl.env("XCURSOR_SIZE", ...) there
-        # arrives too late on every reload. Making this stick needs
-        # the size in env.lua or gpu.lua, which load first, and neither is
-        # this app's to write. The row says so instead of pretending.
-        out = _run(["hyprctl", "setcursor", _gsettings("cursor-theme", "Adwaita") or
-                    "Adwaita", str(self.cursor)])
-        _check(out, "hyprctl setcursor")
-        # hyprctl can exit 0 with an error as its reply.
-        reply = out.stdout.strip()
-        if reply and reply != "ok":
-            raise RuntimeError(f"hyprctl setcursor: {reply}")
+        return self._menu(
+            "look:cursor", sorted({*CURSOR_SIZES, read()}), lambda size: f"{size} px",
+            read, _apply_cursor, lambda size: f"cursor → {size}px")
 
     def font_control(self):
-        name = _gsettings("font-name", "Noto Sans 11") or "Noto Sans 11"
-        _family, current = _split_font(name)
-        options = sorted(set(FONT_SIZES) | {current})
-        self.font_size = current
-        return dropdown(
-            [f"{v} pt" for v in options],
-            selected=options.index(current),
-            on_change=lambda i: self._set_font(options[i]),
-        )
+        def read():
+            return _split_font(_gsettings("font-name", DEFAULT_FONT))[1]
 
-    def _set_font(self, size):
-        self.font_size = size
-        self.window.stage("look:font", self._apply_font, f"font → {size}pt")
+        return self._menu(
+            "look:font", sorted({*FONT_SIZES, read()}), lambda size: f"{size:g} pt",
+            read, _apply_font, lambda size: f"font → {size:g}pt")
 
-    def _apply_font(self):
-        # The family is read again here rather than kept from when the page was
-        # built: theme.sh owns it, and a theme applied in the same batch — or
-        # with SUPER+SHIFT+T while the page was open — would otherwise be put
-        # back to the old family. Only the size is this page's.
-        name = _gsettings("font-name")
-        if not name:
-            raise RuntimeError("could not read the current font from gsettings")
-        family, _size = _split_font(name)
-        _check(_run(["gsettings", "set", "org.gnome.desktop.interface",
-                     "font-name", f"{family} {self.font_size}"]), "gsettings")
+
+def _apply_cursor(size):
+    _set_gsettings("cursor-size", size)
+    # For this session only: autostart.lua puts the size from env.lua back on
+    # every reload, and settings.lua loads too late to change that.
+    hypr.set_cursor(_gsettings("cursor-theme", "Adwaita"), size)
+
+
+def _apply_font(size):
+    # The family is the theme's, so it is read now: a theme applied in the same
+    # batch may have just changed it.
+    family, _size = _split_font(_gsettings("font-name", DEFAULT_FONT))
+    _set_gsettings("font-name", f"{family} {size:g}")
 
 
 def _split_font(name: str):
-    """"Noto Sans 11" -> ("Noto Sans", 11). A font with no size keeps 11."""
-    family, _, tail = name.rpartition(" ")
+    """"Noto Sans 10.5" -> ("Noto Sans", 10.5). A font with no size has 11."""
+    family, _, size = name.rpartition(" ")
     try:
-        return family or name, int(tail)
+        return family, float(size)
     except ValueError:
-        return name, 11
+        return name, 11.0
+
+
+def _wallpaper(*args):
+    """wallpaper.sh, not waited for: its picker stays open until a choice is made."""
+    try:
+        subprocess.Popen([paths.WALLPAPER_SH, *args], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass  # wallpaper.sh is only there once lucent is installed

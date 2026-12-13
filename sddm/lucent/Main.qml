@@ -1,9 +1,6 @@
-// The login screen, drawn by SDDM's Qt 6 greeter.
-//
-// Laid out like hyprlock.conf, so logging in and unlocking look like the same
-// screen: the wallpaper dimmed, a large clock, the date, and one rounded field.
-// The colours are Neon Blue's, install.sh's DEFAULT_THEME. They are fixed: the greeter runs as the sddm user before anyone has logged in, so
-// there is no chosen theme to follow yet.
+// The login screen, drawn by SDDM's Qt 6 greeter and laid out like
+// hyprlock.conf. The colours are Neon Blue's, the default theme: nobody has
+// logged in yet, so there is no chosen one to follow.
 //
 // Try it without logging out:
 //     sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/lucent
@@ -29,20 +26,23 @@ Rectangle {
     property bool busy: false
 
     // The uwsm session gives a proper systemd user session, which portals and
-    // user units rely on; tuigreet was started with it for the same reason.
-    // Plain Hyprland is the fallback when uwsm is not installed.
+    // user units rely on. Plain Hyprland is for a machine without uwsm.
     property int sessionIndex: {
-        for (var i = 0; i < sessionModel.rowCount(); i++) {
-            var name = String(sessionModel.data(sessionModel.index(i, 0), Qt.DisplayRole) || "")
-            if (name.indexOf("uwsm") !== -1)
-                return i
-        }
+        var wanted = ["hyprland-uwsm.desktop", "hyprland.desktop"]
+        for (var w = 0; w < wanted.length; w++)
+            for (var i = 0; i < sessionModel.rowCount(); i++)
+                if (sessionFile(i).endsWith("/" + wanted[w]))
+                    return i
         return sessionModel.lastIndex
     }
 
-    // Last time's user. Before anyone has logged in there is none, and on a
-    // machine with a single account that one is the answer, so a fresh
-    // install opens straight on the password.
+    // SDDM's SessionModel::FileRole, which it does not expose by name.
+    function sessionFile(row) {
+        return String(sessionModel.data(sessionModel.index(row, 0), Qt.UserRole + 2))
+    }
+
+    // Last time's user, or the only one there is, so that a fresh install opens
+    // straight on the password.
     function defaultUser() {
         if (userModel.lastUser !== "")
             return userModel.lastUser
@@ -119,9 +119,7 @@ Rectangle {
             bottomPadding: 50
         }
 
-        // The user. Last time's name is filled in, and it is a plain field
-        // rather than a list, so a second account is typed in like anywhere
-        // else. Enter moves on to the password.
+        // A plain field, so another account can be typed in.
         TextInput {
             id: user
             anchors.horizontalCenter: parent.horizontalCenter
@@ -212,8 +210,8 @@ Rectangle {
 
         Repeater {
             model: [
-                { label: "  Restart",   can: sddm.canReboot,   act: function () { sddm.reboot() } },
-                { label: "  Shut down", can: sddm.canPowerOff, act: function () { sddm.powerOff() } }
+                { label: "\uf021  Restart",   can: sddm.canReboot,   act: function () { sddm.reboot() } },
+                { label: "\uf011  Shut down", can: sddm.canPowerOff, act: function () { sddm.powerOff() } }
             ]
 
             Text {

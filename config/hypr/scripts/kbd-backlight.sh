@@ -5,11 +5,8 @@
 #     kbd-backlight.sh down    dimmer
 #     kbd-backlight.sh toggle  off, or back to where it was
 #
-# The device name is vendor-specific — smc::kbd_backlight on a MacBook,
-# tpacpi::kbd_backlight on a ThinkPad, asus::kbd_backlight and others
-# elsewhere — so it is found rather than hardcoded. A machine with no backlit
-# keyboard has no such device and this exits quietly, which is what makes the
-# keybinds safe to ship to desktops that will never fire them.
+# The device name is vendor-specific (smc::, tpacpi::, asus::), so it is looked
+# up. A machine without one exits quietly, so the keybinds are safe everywhere.
 set -uo pipefail
 
 DEV=""
@@ -37,8 +34,7 @@ case "${1:-}" in
     *) echo "usage: ${0##*/} up|down|toggle" >&2; exit 2 ;;
 esac
 
-# Show the same on-screen indicator the display brightness keys use, so the two
-# behave alike. Silent if swayosd is not running.
+# The indicator the screen's brightness keys show. Silent without swayosd.
 command -v swayosd-client >/dev/null &&
     swayosd-client --custom-progress "$(
         awk -v v="$(brightnessctl --device="$DEV" get)" \

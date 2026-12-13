@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""The dock, drawn offscreen by Quickshell against a stand-in for Hyprland.
+
+A fake hyprctl answers from files, a fake event socket sends what Hyprland would,
+and a test harness inside the shell presses the buttons.
+"""
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+if not shutil.which("qs"):
+    print("skipped: no quickshell")
+    sys.exit(0)
+
+SHELL = Path(__file__).resolve().parent.parent / "config" / "lucent-shell"
+HARNESS = r"""
+import QtQuick
+import QtTest
+import Quickshell
+import Quickshell.Io
+
+ShellRoot {
+    FloatingWindow {
+        implicitWidth: 900
+        implicitHeight: 80
+        DockRow { id: dock; maxWidth: 600 }
+        TestEvent { id: mouse }
+    }
+    IpcHandler {
+        target: "test"
+        function buttons() { return Array.from(dock.children).filter(c => c.app !== undefined); }
+        function find(name: string): var { return buttons().find(b => b.app.name === name); }
+        function state(): string {
+            return JSON.stringify({
+                active: Hypr.activeAddress, width: dock.width,
+                apps: buttons().map(b => ({ name: b.app.name, active: b.app.active, urgent: b.app.urgent }))
+            });
+        }
+        function move(name: string, x: int, y: int): void { const b = find(name); mouse.mouseMove(dock, b.x + 10 + x, b.y + 10 + y, 0, Qt.LeftButton, Qt.NoModifier); }
+        function cpu(before: string, after: string): int {
+            const rest = "\nMemTotal: 4 kB\nMemAvailable: 1 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n";
+            Sys.parse(before + rest);
+            Sys.parse(after + rest);
+            return Sys.cpu;
+        }
+        function press(name: string): void { const b = find(name); mouse.mousePress(b, 10, 10, Qt.LeftButton, Qt.NoModifier, 0); }
+        function release(name: string): void { const b = find(name); mouse.mouseRelease(b, 10, 10, Qt.LeftButton, Qt.NoModifier, 0); }
+    }
+}
+"""
+
+failed = False
+
+
+def check(name, ok):
+    global failed
+    failed |= not ok
+    print(f"{'ok  ' if ok else 'FAIL'}  {name}")
+
+
+def window(n, cls, title="", workspace=1, order=0):
+    return {"address": f"0x{n:x}", "class": cls, "title": title, "mapped": True,
+            "workspace": {"id": workspace, "name": str(workspace)}, "focusHistoryID": order}
+
+
+class Desktop:
+    def __init__(self, root):
+        self.root = root
+        self.env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root / "config"),
+                        XDG_DATA_HOME=str(root / "data"),
+                        XDG_RUNTIME_DIR=str(root / "run"), HYPRLAND_INSTANCE_SIGNATURE="test",
+                        QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software",
+                        PATH=f"{root}/bin:{os.environ['PATH']}")
+        self.env.pop("WAYLAND_DISPLAY", None)
+        self.env.pop("DISPLAY", None)
+        self.shell = root / "shell"
+        shutil.copytree(SHELL, self.shell)
+        (self.shell / "shell.qml").write_text(HARNESS)
+        instance = root / "run" / "hypr" / "test"
+        instance.mkdir(parents=True)
+        (root / "run").chmod(0o700)
+        (root / "config" / "lucent").mkdir(parents=True)
+        (root / "config" / "lucent" / "dock-pinned").write_text("\n")
+        (root / "bin").mkdir()
+        # Only an app with a desktop file can be dragged.
+        desktop_files = root / "data" / "applications"
+        desktop_files.mkdir(parents=True)
+        (desktop_files / "app3.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=app3\nExec=true\n")
+        hyprctl = root / "bin" / "hyprctl"
+        hyprctl.write_text(f"""#!/bin/sh
+case "$*" in
+    "-j clients") cat {root}/clients ;;
+    "-j activewindow") echo '{{}}' ;;
+    *) echo "$*" >> {root}/dispatched ;;
+esac
+""")
+        hyprctl.chmod(0o755)
+        self.clients([])
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(str(instance / ".socket2.sock"))
+        self.server.listen()
+        self.server.settimeout(10)
+        self.log = open(root / "log", "w")
+        self.qs = subprocess.Popen(["qs", "-p", self.shell / "shell.qml"], env=self.env,
+                                   stdout=self.log, stderr=subprocess.STDOUT)
+        self.events, _ = self.server.accept()
+
+    def clients(self, windows):
+        (self.root / "clients").write_text(json.dumps(windows))
+
+    def event(self, name, data=""):
+        self.events.sendall(f"{name}>>{data}\n".encode())
+
+    def call(self, *args):
+        result = subprocess.run(["qs", "-p", self.shell / "shell.qml", "ipc", "call", "--", "test", *args],
+                                env=self.env, capture_output=True, text=True)
+        return result.stdout
+
+    def wait(self, test):
+        """The state, once `test` accepts it, or the last one seen."""
+        state = {}
+        for _ in range(50):
+            try:
+                state = json.loads(self.call("state"))
+                if test(state):
+                    break
+            except json.JSONDecodeError:
+                pass
+            time.sleep(0.1)
+        return state
+
+    def dispatched(self):
+        time.sleep(0.3)
+        path = self.root / "dispatched"
+        return path.read_text() if path.exists() else ""
+
+    def stop(self):
+        self.qs.terminate()
+        self.qs.wait()
+        self.log.close()
+
+
+def names(state):
+    return [a["name"] for a in state.get("apps", [])]
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        desktop = Desktop(Path(tmp))
+        try:
+            run(desktop)
+        finally:
+            desktop.stop()
+        if failed:
+            print((Path(tmp) / "log").read_text())
+
+
+def run(desktop):
+    desktop.clients([window(1, "one", "a"), window(2, "two", "b", order=1)])
+    desktop.event("openwindow", "1,1,one,a")
+    desktop.event("activewindowv2", "1")
+    state = desktop.wait(lambda s: names(s) == ["one", "two"] and s["active"] == "0x1")
+    check("the dock lists the open apps", names(state) == ["one", "two"])
+    check("the focused one is marked", [a["active"] for a in state["apps"]] == [True, False])
+
+    # An empty workspace: Hyprland still gives the last window focusHistoryID 0.
+    desktop.event("activewindowv2", "")
+    desktop.event("workspacev2", "2,2")
+    state = desktop.wait(lambda s: s["active"] == "")
+    check("nothing is marked with no window focused", not any(a["active"] for a in state["apps"]))
+    desktop.call("press", "one")
+    desktop.call("release", "one")
+    check("a click then goes to the app's window", 'focus({ window = "address:0x1" })' in desktop.dispatched())
+
+    # A title changes and an app opens, both between a press and its release.
+    desktop.call("press", "two")
+    desktop.clients([window(3, "new"), window(1, "one", "changed"), window(2, "two", "b", order=1)])
+    desktop.event("openwindow", "3,1,new,c")
+    desktop.wait(lambda s: "new" in names(s))
+    desktop.call("release", "two")
+    check("a click survives the list changing", 'focus({ window = "address:0x2" })' in desktop.dispatched())
+
+    desktop.event("urgent", "2")
+    state = desktop.wait(lambda s: any(a["urgent"] for a in s["apps"]))
+    check("an urgent window is marked", [a["name"] for a in state["apps"] if a["urgent"]] == ["two"])
+    desktop.event("activewindowv2", "2")
+    state = desktop.wait(lambda s: not any(a["urgent"] for a in s["apps"]))
+    check("until it has focus", not any(a["urgent"] for a in state["apps"]))
+
+    (desktop.root / "clients").write_text("Couldn't read (6)")
+    desktop.event("openwindow", "9,1,x,x")
+    time.sleep(0.5)
+    check("no answer from Hyprland leaves the dock as it was", len(names(desktop.wait(lambda s: True))) == 3)
+
+    desktop.clients([window(n, f"app{n}") for n in range(1, 13)])
+    desktop.event("openwindow", "c,1,app12,x")
+    state = desktop.wait(lambda s: len(names(s)) == 12)
+    # Dragged with the list changing under it, as a focus change does.
+    def drag(name, x, y):
+        desktop.call("press", name)
+        desktop.call("move", name, str(x // 2), str(y // 2))
+        desktop.event("activewindowv2", "3")
+        time.sleep(0.2)
+        desktop.call("move", name, str(x), str(y))
+        desktop.call("release", name)
+        time.sleep(0.4)
+        return (desktop.root / "config" / "lucent" / "dock-pinned").read_text().split()
+
+    check("dragging an app to the front pins it", drag("app3", -400, 0) == ["app3.desktop"])
+    check("and it is first", names(desktop.wait(lambda s: True))[0] == "app3")
+    check("dragging it off the dock unpins it", drag("app3", 0, -100) == [])
+
+    # user nice system idle iowait irq softirq steal guest guest_nice
+    busy = desktop.call("cpu", "cpu 0 0 0 0 0 0 0 0 0 0", "cpu 50 0 0 50 0 0 0 0 50 0").strip()
+    check("a virtual machine's time is counted once", busy == "50")
+    check("twelve apps fit in 600px", len(names(state)) == 12 and state["width"] <= 600)
+
+
+main()
+sys.exit(failed)

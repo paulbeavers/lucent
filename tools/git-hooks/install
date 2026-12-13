@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
-# Install this repo's hooks into .git/hooks.
-#
-# Hooks live in .git/, which git does not track, so a fresh clone has none —
-# and CLAUDE.md tells you the submodule pin is automated. On a clone without
-# this run, that statement is false, which is worse than no automation at all.
+# Install this repo's hooks. Git does not track .git/hooks, so a fresh clone has
+# none, and starch's submodule pin does not follow commits until this has run.
 #
 #     ./tools/git-hooks/install
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-# --absolute-git-dir, because --git-path returns a path relative to the repo
-# root and this script runs from tools/git-hooks.
-dest="$(git -C "$here" rev-parse --absolute-git-dir)/hooks"
+# The common directory: a worktree has a .git of its own, which hooks are not read from.
+dest="$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)/hooks"
 mkdir -p "$dest"
 for hook in "$here"/*; do
     name="$(basename "$hook")"

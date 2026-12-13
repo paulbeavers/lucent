@@ -1,23 +1,19 @@
-"""The window: a sidebar, a stack of pages, and a footer that only appears
-when something is waiting to be applied.
+"""The window: a sidebar, a stack of pages, and a footer with Apply.
 
-Nothing takes effect the moment a control moves. A settings app that applies
-instantly is pleasant until the setting is display scale, at which point a
-mis-click can leave you looking at a screen you cannot read well enough to
-undo it. So edits are staged, the footer says how many are pending, and Apply
-is a deliberate act.
+Changes are staged until Apply, because a mis-click on display scale can leave
+a screen too hard to read to undo it.
 """
 
-import sys
+import threading
+from typing import Callable, NamedTuple
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import theme  # noqa: E402
-from . import state  # noqa: E402
+from . import hypr, state, theme  # noqa: E402
 from .pages import welcome as welcome_page  # noqa: E402
 from .pages import display as display_page  # noqa: E402
 from .pages import idle as idle_page  # noqa: E402
@@ -42,14 +38,21 @@ SECTIONS = [
 ]
 
 
+class Step(NamedTuple):
+    """A staged change. `apply` runs on a worker thread, so it must not touch a
+    widget; `done` runs on the main one once the change is made."""
+
+    apply: Callable[[], None]
+    description: str
+    done: Callable[[], None] | None
+
+
 class Window(Gtk.ApplicationWindow):
     def __init__(self, app, start_page=None):
         super().__init__(application=app, title="lucent-config")
         self.start_page = start_page
 
-        # Undecorated, so the title bar below is the real one. GTK's own
-        # decorations would draw their shadow and rounding outside our card and
-        # the two would not line up.
+        # Hyprland draws the border and the rounding; the title bar is below.
         self.set_decorated(False)
         self.set_default_size(880, 620)
 
@@ -78,6 +81,9 @@ class Window(Gtk.ApplicationWindow):
         shell.append(self.footer)
 
         self._pending = {}
+        self._applying = False
+        self._closing = False
+        self.connect("close-request", self._on_close)
         self._refresh_footer()
 
     # ── chrome ───────────────────────────────────────────────────────────────
@@ -103,8 +109,6 @@ class Window(Gtk.ApplicationWindow):
         close.connect("clicked", lambda _b: self.close())
         bar.append(close)
 
-        # Everything but the button drags the window, since there is no
-        # decoration to grab.
         handle = Gtk.WindowHandle()
         handle.set_child(bar)
         return handle
@@ -154,6 +158,9 @@ class Window(Gtk.ApplicationWindow):
         self.status = Gtk.Label(xalign=0.0)
         self.status.add_css_class("sc-footer-note")
         self.status.set_hexpand(True)
+        self.status.set_wrap(True)
+        self.status.set_lines(3)
+        self.status.set_ellipsize(Pango.EllipsizeMode.END)
         bar.append(self.status)
 
         self.revert_btn = Gtk.Button(label="Revert")
@@ -168,15 +175,14 @@ class Window(Gtk.ApplicationWindow):
         return bar
 
     # ── staged changes ───────────────────────────────────────────────────────
-    def stage(self, key, apply_fn, description):
-        """Record a pending change. `key` replaces an earlier edit to the same
-        setting, so moving one dropdown twice counts once."""
-        self._pending[key] = (apply_fn, description)
+    def stage(self, key, apply, description, done=None):
+        """Add a change, in place of an earlier one to the same setting."""
+        self._pending[key] = Step(apply, description, done)
         self._refresh_footer()
 
     def unstage(self, key):
-        self._pending.pop(key, None)
-        self._refresh_footer()
+        if self._pending.pop(key, None):
+            self._refresh_footer()
 
     def revert(self):
         self._pending.clear()
@@ -185,18 +191,57 @@ class Window(Gtk.ApplicationWindow):
         self._say("Reverted.")
 
     def apply(self):
-        errors = []
-        for _key, (fn, description) in list(self._pending.items()):
+        # On a thread, because the lid setting waits for a password and a
+        # theme takes seconds. The pages are locked until it is done, so the
+        # steps can read what the controls were set to.
+        self._applying = True
+        self._refresh_footer()
+        threading.Thread(target=self._work, args=(dict(self._pending),)).start()
+
+    def _work(self, steps):
+        outcome = []
+        for key, step in steps.items():
+            error = None
             try:
-                fn()
-            except Exception as exc:  # a bad write should name itself, not vanish
-                errors.append(f"{description}: {exc}")
-        self._pending.clear()
+                step.apply()
+            except Exception as exc:  # one failure must not stop the rest
+                error = exc
+            outcome.append((key, step, error))
+        GLib.idle_add(self._finish, outcome)
+
+    def _finish(self, outcome):
+        self._applying = False
+        if self._closing:
+            self.destroy()
+            return
+        errors = []
+        for key, step, error in outcome:
+            if error:
+                errors.append(f"{step.description}: {error}")
+            # A failed change stays staged. With a config error it was made.
+            if error is None or isinstance(error, hypr.ConfigError):
+                if self._pending.get(key) is step:
+                    del self._pending[key]
+                if step.done:
+                    step.done()
         self._refresh_footer()
         if errors:
             self._say(" · ".join(errors), warn=True)
         else:
             self._say("Applied.")
+
+    def _on_close(self, _window):
+        # Hidden rather than closed while applying: the application would
+        # leave the main loop and stop answering the Settings key.
+        if not self._applying:
+            return False
+        self._closing = True
+        self.set_visible(False)
+        return True
+
+    def reopen(self):
+        self._closing = False
+        self.present()
 
     def _reload_pages(self):
         for _icon, label, module in SECTIONS:
@@ -210,16 +255,20 @@ class Window(Gtk.ApplicationWindow):
 
     def _refresh_footer(self):
         n = len(self._pending)
-        self.apply_btn.set_sensitive(n > 0)
-        self.revert_btn.set_sensitive(n > 0)
-        if n:
-            what = next(iter(self._pending.values()))[1] if n == 1 else f"{n} changes"
+        self.stack.set_sensitive(not self._applying)
+        self.apply_btn.set_sensitive(n > 0 and not self._applying)
+        self.revert_btn.set_sensitive(n > 0 and not self._applying)
+        if self._applying:
+            self._say("Applying…")
+        elif n:
+            what = next(iter(self._pending.values())).description if n == 1 else f"{n} changes"
             self._say(f"{what} — not applied yet")
         else:
             self._say("")
 
     def _say(self, text, warn=False):
         self.status.set_text(text)
+        self.status.set_tooltip_text(text if warn else None)
         if warn:
             self.status.add_css_class("sc-warn")
         else:
@@ -247,19 +296,18 @@ class Application(Gtk.Application):
 
     def do_activate(self):
         if self._theme is None:
-            self._theme = theme.load(Gdk.Display.get_default())
+            self._theme = theme.Theme(Gdk.Display.get_default())
             self._theme.on_change = self._sync_theme_class
-        win = self.props.active_window or Window(self, self.start_page)
+        # Not active_window, which a hidden window may not be.
+        windows = self.get_windows()
+        win = windows[0] if windows else Window(self, self.start_page)
         self._sync_theme_class()
-        win.present()
+        win.reopen()
 
 
 def main(argv):
-    """--welcome means "the desktop started me", not "the user asked for me".
-
-    It opens on the welcome page, and does nothing at all if that page's own
-    switch has been turned off — which is what makes the switch worth having.
-    """
+    """--welcome is how the desktop starts this at login. It opens the welcome
+    page, or nothing if that page's switch is off."""
     at_login = "--welcome" in argv
     if at_login and not state.get("show_at_login"):
         return 0
@@ -267,6 +315,5 @@ def main(argv):
     app = Application()
     if at_login:
         app.start_page = "Welcome"
-    # GTK is given no arguments of ours: it would reject the ones it does not
-    # know and refuse to start.
+    # GTK refuses to start on arguments it does not know.
     return app.run([argv[0]])

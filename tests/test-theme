@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# theme.sh and wallpaper.sh: every shipped theme renders into files their
+# programs accept, and a broken one changes nothing.
+set -u
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+THEME="$REPO/config/hypr/scripts/theme.sh"
+WALLPAPER="$REPO/config/hypr/scripts/wallpaper.sh"
+
+W="$(mktemp -d)"
+trap 'rm -rf "$W"' EXIT
+failures=0
+fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
+
+# Nothing here may reach the session this runs in: its own HOME and stand-ins
+# for the programs that would.
+export HOME="$W/home" XDG_CONFIG_HOME="$W/home/.config" XDG_RUNTIME_DIR="$W"
+export THEME_DIR="$W/themes" PATH="$W/bin:$PATH"
+unset XDG_CACHE_HOME XDG_DATA_HOME WALLPAPER_LOG
+CFG="$XDG_CONFIG_HOME"
+mkdir -p "$W/bin" "$CFG/hypr" "$CFG/wofi"
+for tool in gsettings hyprctl makoctl notify-send pkill; do
+    printf '#!/bin/sh\nexit 1\n' > "$W/bin/$tool"
+done
+chmod +x "$W"/bin/*
+cp -R "$REPO/config/hypr/themes" "$THEME_DIR"
+cp "$REPO/config/hypr/hyprlock.conf" "$CFG/hypr/"
+cp "$REPO/config/wofi/style.css" "$CFG/wofi/"
+
+LUA="$(command -v luajit || command -v lua)" || echo "skipped: loading colors.lua, no luajit or lua"
+command -v foot >/dev/null || echo "skipped: foot's own check of its colours, no foot"
+
+set_theme() { "$THEME" --no-reload --set "$1"; }
+
+# ── every shipped theme ───────────────────────────────────────────────────────
+for file in "$THEME_DIR"/*.theme; do
+    slug="$(basename "$file" .theme)"
+    set_theme "$slug" 2> "$W/err" || { fail "$slug does not apply: $(cat "$W/err")"; continue; }
+    [[ -s $W/err ]] && fail "$slug: $(cat "$W/err")"
+    [[ $("$THEME" --current) == "$slug" ]] || fail "$slug is not the recorded theme"
+    [[ -z $LUA ]] || COLORS="$CFG/hypr/colors.lua" "$LUA" -e 'assert(#dofile(os.getenv("COLORS")).base == 6)' \
+        || fail "$slug: colors.lua does not load"
+    if command -v foot >/dev/null; then
+        foot --check-config --config="$CFG/foot/colors.ini" 2> "$W/err" \
+            || fail "$slug: foot: $(cat "$W/err")"
+    fi
+    for css in lucent/colors.css gtk-3.0/lucent.css gtk-4.0/lucent.css wofi/style.css; do
+        [[ $(grep -c '@define-color base ' "$CFG/$css") == 1 || $css == gtk-* ]] \
+            || fail "$slug: $css has no palette"
+        grep -qE '[$][{]|#;' "$CFG/$css" && fail "$slug: an unfilled value in $css"
+    done
+done
+
+# ── broken themes: the file and the key are named, and nothing is written ─────
+set_theme nord
+before="$(cd "$HOME" && find . -type f -exec sha256sum {} + | sort)"
+
+# refused KEY VALUE
+refused() {
+    { grep -v "^$1 *=" "$REPO/config/hypr/themes/nord.theme"; echo "$1 = $2"; } \
+        > "$THEME_DIR/bad.theme"
+    local said
+    if said="$(set_theme "${3:-bad}" 2>&1)"; then fail "accepted $1 = $2"; fi
+    [[ $said == *bad.theme*"$1"* ]] || fail "$1 = $2: unclear error: $said"
+}
+refused base '123'
+refused base ''
+refused blue '12345g'
+refused border 'red'
+refused mode 'dusk'
+refused terminal_alpha '1.5'
+refused terminal '../nord'
+refused font 'x", os.execute("touch pwned"), y = "'
+refused mono 'x;y'
+refused icons "x'y"
+refused name 'x */ * { color: red }'
+
+# The terminal's theme is read before anything is written, too.
+{ cat "$REPO/config/hypr/themes/nord.theme"; echo "terminal = bad"; } > "$THEME_DIR/uses-bad.theme"
+refused red 'nope' uses-bad
+[[ $(cd "$HOME" && find . -type f -exec sha256sum {} + | sort) == "$before" ]] \
+    || fail "a refused theme changed something"
+
+# ── the list ──────────────────────────────────────────────────────────────────
+rm "$THEME_DIR"/*bad.theme
+cp "$THEME_DIR/nord.theme" "$THEME_DIR/nord-two.theme"
+listed="$("$THEME" --list)"
+grep -qx $'nord-two\t.* (nord-two)' <<< "$listed" || fail "themes with one name are not told apart"
+[[ $(cut -f2 <<< "$listed" | sort | uniq -d) == "" ]] || fail "a name is listed twice"
+
+# ── wallpaper.sh ──────────────────────────────────────────────────────────────
+wallpaper="$W/odd & \\n #1.png"
+touch "$wallpaper"
+"$WALLPAPER" --no-reload --set "$wallpaper" || fail "wallpaper.sh --set"
+[[ $(< "$CFG/hypr/.active-wallpaper") == "$wallpaper" ]] || fail "the wallpaper is not recorded"
+grep -qxF "    path = ${wallpaper//\#/##}" "$CFG/hypr/hyprlock.conf" \
+    || fail "hyprlock.conf: $(grep 'path =' "$CFG/hypr/hyprlock.conf")"
+
+# An image swaybg gives up on is not what the next login uses.
+printf '#!/bin/sh\nexit 1\n' | tee "$W/bin/swaybg" > "$W/bin/pgrep"
+chmod +x "$W/bin/swaybg" "$W/bin/pgrep"
+touch "$W/broken.png"
+"$WALLPAPER" --set "$W/broken.png" 2>/dev/null && fail "wallpaper.sh accepted a broken image"
+[[ $(< "$CFG/hypr/.active-wallpaper") == "$wallpaper" ]] || fail "a broken image was recorded"
+
+[[ $failures -eq 0 ]] && echo "ok"
+exit $((failures > 0))

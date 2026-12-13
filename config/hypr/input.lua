@@ -35,14 +35,11 @@ hl.config({
     },
 
     binds = {
-        -- Off: pressing the workspace key you are already on does nothing,
-        -- rather than sending you back to the previous one.
         workspace_back_and_forth = false,
         allow_workspace_cycles   = true,
         workspace_center_on      = 1,
     },
 
-    -- Tuning knobs for the swipe gesture below.
     gestures = {
         workspace_swipe_distance       = 300,
         workspace_swipe_cancel_ratio   = 0.4,
@@ -52,7 +49,6 @@ hl.config({
     },
 })
 
--- These only fire on a touchpad, so they are harmless on a desktop.
 hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 hl.gesture({ fingers = 4, direction = "up",      action = "special", args = "magic" })
 hl.gesture({ fingers = 4, direction = "down",    action = "special", args = "magic" })

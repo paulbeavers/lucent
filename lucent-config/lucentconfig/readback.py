@@ -1,11 +1,7 @@
 """Reading the current settings out of the files that hold them.
 
-A settings app that opens showing defaults instead of what the machine is
-actually doing is worse than useless, so every page reads the real state. Where
-the running compositor knows (input, displays) we ask it; where only a file
-knows (idle timeouts, the lid) we parse the file, including the hand-written
-one that shipped, because the first run happens before we have written
-anything of our own.
+Files are read as text whoever wrote them: the first run comes before this app
+has written any of its own.
 """
 
 import re
@@ -14,26 +10,17 @@ from pathlib import Path
 from . import paths
 
 LID_CONF = Path("/etc/systemd/logind.conf.d/10-lucent-lid.conf")
-# The name it had until 2026-10-17. Read when the new one is absent, and
-# removed whenever the new one is written, so the two can never disagree.
+# Its name in older installs: read while the new one is absent, and removed when
+# that is written.
 OLD_LID_CONF = Path("/etc/systemd/logind.conf.d/10-starch-lid.conf")
 
 
 def hypridle_timeouts():
-    """{"dim": secs|None, "blank": ..., "lock": ..., "suspend": ...}
-
-    Listeners are identified by what they run, not by their position, so this
-    survives the file being reordered or a listener being removed.
-    """
+    """{"dim": secs|None, "blank": ..., "lock": ..., "suspend": ...}, each
+    listener known by what it runs."""
     found = {"dim": None, "blank": None, "lock": None, "suspend": None}
-    try:
-        text = paths.HYPRIDLE_CONF.read_text()
-    except OSError:
-        return found
-
-    # A block ends at a line that is only "}", not at the first brace: the
-    # blank listener's on-timeout is `hl.dsp.dpms({ action = "off" })`, and
-    # stopping at the brace inside that cut the block before its on-resume.
+    text = _read(paths.HYPRIDLE_CONF)
+    # A block ends at a line that is only "}": the commands have braces too.
     for block in re.findall(r"^\s*listener\s*\{(.*?)^\s*\}\s*$", text, re.S | re.M):
         timeout = re.search(r"timeout\s*=\s*(\d+)", block)
         action = re.search(r"on-timeout\s*=\s*(.+)", block)
@@ -52,40 +39,70 @@ def hypridle_timeouts():
     return found
 
 
-# keys.lua is a two-token module, so a regex beats carrying a Lua parser.
-# Case-sensitive, like keybinds.lua's own test (`keys.mod == "ALT"`): a file
-# saying "alt" binds with SUPER, so it must read back as SUPER too.
+# Case-sensitive, like keybinds.lua's own test: "alt" binds with SUPER.
 _MODIFIER_RE = re.compile(r"""\bmod\s*=\s*["'](SUPER|ALT)["']""")
 
 
 def modifier() -> str:
-    """"SUPER" or "ALT" — the key every keybind starts with.
+    """"SUPER" or "ALT", the key every keybind starts with. No file means SUPER."""
+    match = _MODIFIER_RE.search(_read(paths.KEYS_LUA))
+    return match[1] if match else "SUPER"
 
-    keys.lua is generated and does not exist until the setting has been
-    changed, so a missing file is the ordinary case and means the default.
+
+def opacity() -> dict:
+    """What opacity.lua sets: "active" and "inactive", 0 to 1, either may be absent."""
+    found = re.findall(r"\b(active|inactive)\s*=\s*([\d.]+)", _read(paths.OPACITY_LUA))
+    return {which: float(value) for which, value in found}
+
+
+_OPENS = re.compile(r"([\w-]+) = \{")
+_SETS = re.compile(r"""([\w-]+) = (true|false|-?[\d.]+|"(?:\\.|[^"\\])*"),""")
+
+
+def settings() -> dict:
+    """What settings.lua overrides, as generate.settings_lua takes it.
+
+    From the text rather than the compositor, which ignores a file it cannot
+    parse. Older versions of this app could write one, with tap_to_click spelled
+    with hyphens, so hyphens are read as underscores.
     """
+    config = {}
+    tables = [config]
+    for line in _read(paths.SETTINGS_LUA).splitlines():
+        line = line.strip()
+        if match := _OPENS.fullmatch(line):
+            tables.append(tables[-1].setdefault(_name(match[1]), {}))
+        elif match := _SETS.fullmatch(line):
+            tables[-1][_name(match[1])] = _value(match[2])
+        elif line == "}," and len(tables) > 1:
+            tables.pop()
+    return config
+
+
+def _name(key: str) -> str:
+    return key.replace("-", "_")
+
+
+def _value(text: str):
+    if text in ("true", "false"):
+        return text == "true"
+    if text.startswith('"'):
+        return re.sub(r"\\(.)", lambda m: "\n" if m[1] == "n" else m[1], text[1:-1])
+    return float(text) if "." in text else int(text)
+
+
+def _read(path: Path) -> str:
     try:
-        text = paths.KEYS_LUA.read_text()
+        return path.read_text()
     except OSError:
-        return "SUPER"
-    match = _MODIFIER_RE.search(text)
-    return match.group(1) if match else "SUPER"
+        return ""
 
 
 def lid_action() -> str:
-    """"suspend", "lock", "ignore" — what closing the lid does.
-
-    systemd's own default is suspend, so that is what an absent drop-in means.
-    """
-    try:
-        text = (LID_CONF if LID_CONF.exists() else OLD_LID_CONF).read_text()
-    except OSError:
-        return "suspend"
-    match = re.search(r"^\s*HandleLidSwitch\s*=\s*(\S+)", text, re.M)
-    if not match:
-        return "suspend"
-    value = match.group(1).lower()
-    return value if value in ("suspend", "lock", "ignore") else "suspend"
+    """"suspend", "lock" or "ignore". Suspend is systemd's own default."""
+    text = _read(LID_CONF if LID_CONF.exists() else OLD_LID_CONF)
+    match = re.search(r"^\s*HandleLidSwitch\s*=\s*(suspend|lock|ignore)\s*$", text, re.M | re.I)
+    return match[1].lower() if match else "suspend"
 
 
 def has_battery() -> bool:
@@ -99,9 +116,8 @@ def has_battery() -> bool:
                 continue
         except OSError:
             continue
-        # A wireless mouse or headset reports a battery too, with scope
-        # "Device"; only the machine's own (scope "System", or no scope file
-        # at all on older drivers) says there is a lid.
+        # A wireless mouse's battery has scope "Device". The machine's own has
+        # "System", or no scope file on older drivers.
         try:
             if (entry / "scope").read_text().strip() == "Device":
                 continue

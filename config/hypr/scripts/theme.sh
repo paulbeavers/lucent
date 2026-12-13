@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Colour theme picker — SUPER + SHIFT + T. Uses wofi so it matches the launcher.
+# Colour theme picker — SUPER + SHIFT + T.
 #
 #     theme.sh                  open the picker
 #     theme.sh --set <slug>     apply a theme by filename, e.g. nord
@@ -8,80 +8,40 @@
 #     theme.sh --no-reload      skip signalling the running apps (install time)
 #     theme.sh --firefox        the current theme into Firefox's profiles only
 #
-# A theme is 19 colour roles in ~/.config/hypr/themes/<slug>.theme. Applying one
-# renders those roles into whatever form each app understands:
+# A theme is ~/.config/hypr/themes/<slug>.theme, `key = value` lines: the colour
+# roles in ROLES, a name and a mode (dark or light), and optionally
 #
-#   hypr/colors.lua     role = "hex" table   required by theme.lua
-#   lucent/colors.css   @define-color        read by the shell and lucent-config
-#   lucent/font.css     font-family          read by the shell and lucent-config
-#   foot/colors.ini     key=hex              included by foot.ini
-#   mako/colors         key=#hex + sections  included by mako/config
-#   gtk-3.0/lucent.css  GTK 3 widget rules   @imported by gtk-3.0/gtk.css
-#   gtk-4.0/lucent.css  libadwaita variables @imported by gtk-4.0/gtk.css
-#   <firefox profile>/chrome/lucent.css      @imported by userChrome.css
+#   font            lucent's pieces and GTK apps
+#   mono            the terminal and GTK's monospace
+#   icons           GTK's icon theme
+#   border          windows without focus, otherwise surface0
+#   terminal        the theme foot takes its palette from, otherwise this one
+#   terminal_alpha  foot's opacity, 0 to 1
+#   terminal_text   foot's text colour, otherwise text
 #
-# A theme may also name fonts and an icon theme, for a look that is more than
-# colour (adwaita-light is GNOME's):
-#
-#   font  = Adwaita Sans    the bar, launcher, notifications, lock screen,
-#                           window groups and GTK apps
-#   mono  = Adwaita Mono    the terminal and GTK's monospace
-#   icons = Adwaita         GTK's icon theme
-#
-# Each is optional, and a theme without one gets lucent's own: JetBrainsMono
-# Nerd Font in lucent's pieces, Noto Sans in GTK apps, Papirus icons.
-#
-# And the border of windows without focus, which is otherwise surface0:
-#
-#   border = 6e6e6e         Hyprland's inactive window and group borders
-#
-# surface0 is also every separator, GTK border and hover background, so a
-# theme that wants a stronger window outline sets this rather than darkening
-# surface0 everywhere.
-#
-# And the terminal's palette, which can come from another theme:
-#
-#   terminal = catppuccin-mocha-blue-contrast
-#
-# foot then takes that theme's colours and mode, so a light desktop can keep a
-# dark terminal. Its font stays this theme's mono.
-#
-#   terminal_alpha = 0.98
-#
-# foot's opacity, 0 to 1, in place of the default: 1.0 under a light palette,
-# 0.95 under a dark one.
-#
-#   terminal_text = f6fcff
-#
-# foot's text colour, in place of `text`, which is also the bar's, the dock's,
-# the menus' and every other text on the desktop. Neon Blue keeps its bright
-# blue there and gives the terminal a near-white with a blue tint, which is
-# easier on the eyes for a screenful of output. Part of the palette, so with
-# `terminal` set it comes from that theme.
-#
-# Two configs are patched in place instead of getting their own file:
-#
-#   wofi/style.css       wofi hands GTK the stylesheet as a string rather than
-#                        a path, so a relative @import resolves against the
-#                        working directory the launcher was started from. The
-#                        colours are written between markers in style.css.
-#   hyprlock.conf        deliberately not on an include: a mistake there locks
-#                        you out, and there is no way to dry-run its config.
+# Each app gets a file it includes, apart from wofi and hyprlock, which are
+# patched in place: see patch_wofi_css and patch_hyprlock.
 set -euo pipefail
 
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
 THEME_DIR="${THEME_DIR:-$CFG/hypr/themes}"
 ACTIVE_FILE="$CFG/hypr/.active-theme"
+GTK3_RULES="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/theme-gtk3.css"
 RELOAD=1
 
-# Sentinels around the generated block in wofi/style.css. Matched by grep and
-# sed, so keep them free of regex metacharacters.
+ROLES=(crust mantle base surface0 surface1 overlay subtext text
+       rosewater red peach yellow green teal sapphire blue
+       lavender mauve pink)
+
+# Around the generated block in wofi/style.css, and used as regexes.
 WOFI_MARK_BEGIN="theme colours begin"
 WOFI_MARK_END="theme colours end"
 
-# What a theme without font, mono or icons gets.
 DEFAULT_FONT="JetBrainsMono Nerd Font"
 DEFAULT_GTK_FONT="Noto Sans"
+
+declare -A C=()   # the theme
+declare -A T=()   # the one the terminal's palette comes from, usually the same
 
 note() { command -v notify-send >/dev/null && notify-send -a Theme "$@" || true; }
 
@@ -91,35 +51,79 @@ die() {
     exit 1
 }
 
-declare -A C=()
+# ── reading a theme ───────────────────────────────────────────────────────────
 
-# `key = value`, ignoring comments and blanks. Values are bare six-digit hex so
-# each renderer can prefix them the way its own format wants.
+# load_theme FILE ARRAY
 load_theme() {
-    local file="$1" key val
+    local file="$1" line key val
+    local -n theme="$2"
     [[ -f $file ]] || die "no such theme: $file"
-    C=()
-    while IFS= read -r line; do
+    theme=()
+    while IFS= read -r line || [[ -n $line ]]; do
         line="${line%%#*}"
         [[ $line == *=* ]] || continue
         key="${line%%=*}"; val="${line#*=}"
         key="${key//[[:space:]]/}"
-        # Trim the ends only. Stripping every space would turn a display name
-        # like "Catppuccin Mocha" into "CatppuccinMocha".
         val="${val#"${val%%[![:space:]]*}"}"
         val="${val%"${val##*[![:space:]]}"}"
-        [[ -n $key && -n $val ]] && C["$key"]="$val"
+        [[ -n $key && -n $val ]] || continue
+        check_value "$key" "$val" \
+            || die "${file##*/}: $key = $val is not $(expected "$key")"
+        theme["$key"]="$val"
     done < "$file"
-    local role
-    for role in crust mantle base surface0 surface1 overlay subtext text \
-                rosewater red peach yellow green teal sapphire blue \
-                lavender mauve pink; do
-        [[ -n ${C[$role]:-} ]] || die "$file is missing the '$role' colour"
+    for key in "${ROLES[@]}"; do
+        [[ -n ${theme[$key]:-} ]] || die "${file##*/} has no $key colour (six hex digits, without a #)"
     done
+    : "${theme[name]:=unknown}" "${theme[mode]:=dark}" "${theme[font]:=}" "${theme[mono]:=}"
 }
 
-# Write to a temp file in the same directory and move it into place, so a
-# failure part-way through cannot leave an app reading half a config.
+# Values are written into Lua, which Hyprland runs, and into CSS, so a theme
+# from somewhere else must not be able to end a string or a comment.
+check_value() {
+    local key="$1" val="$2"
+    case "$key" in
+        name)            [[ $val != *"*/"* && $val != *[[:cntrl:]]* ]] ;;
+        mode)            [[ $val == dark || $val == light ]] ;;
+        font|mono|icons) [[ $val != *[\"\'\\\;:,{}\$]* && $val != *[[:cntrl:]]* ]] ;;
+        terminal)        [[ $val =~ ^[A-Za-z0-9._-]+$ ]] ;;
+        terminal_alpha)  [[ $val =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] ;;
+        *)               [[ $val =~ ^[0-9a-fA-F]{6}$ ]] || ! is_colour "$key" ;;
+    esac
+}
+
+is_colour() { [[ " ${ROLES[*]} border terminal_text " == *" $1 "* ]]; }
+
+expected() {
+    case "$1" in
+        name)            echo "a plain name" ;;
+        mode)            echo "dark or light" ;;
+        font|mono|icons) echo "a plain name, without quotes or punctuation" ;;
+        terminal)        echo "the filename of a theme, without .theme" ;;
+        terminal_alpha)  echo "a number from 0 to 1" ;;
+        *)               echo "a colour as six hex digits" ;;
+    esac
+}
+
+# Both at once and before anything is written, so a bad one changes nothing.
+load_themes() {
+    local slug="$1" key other
+    load_theme "$THEME_DIR/$slug.theme" C
+    other="${C[terminal]:-}"
+    if [[ -n $other && -f $THEME_DIR/$other.theme ]]; then
+        load_theme "$THEME_DIR/$other.theme" T
+        T[name]="${C[name]} (terminal: ${T[name]})"
+        return
+    fi
+    if [[ -n $other ]]; then
+        printf 'theme.sh: terminal theme %s not found; using %s\n' "$other" "${C[name]}" >&2
+    fi
+    T=()
+    for key in "${!C[@]}"; do T["$key"]="${C[$key]}"; done
+}
+
+# ── writing ───────────────────────────────────────────────────────────────────
+
+# stdin to a file, through a rename, so nothing reads half of it.
 emit() {
     local dest="$1" tmp
     mkdir -p "${dest%/*}"
@@ -129,39 +133,77 @@ emit() {
     mv "$tmp" "$dest"
 }
 
-# Hyprland's config is Lua as of 0.55 (.conf is removed in 0.57), so the
-# palette is a module returning a table. theme.lua does `require("colors")`
-# and wraps each value in rgb(...) itself.
+# replace FILE COMMAND...: the command's output in place of FILE, unless it fails.
+replace() {
+    local file="$1" tmp
+    shift
+    tmp="$(mktemp "$file.XXXXXX")"
+    if "$@" > "$tmp"; then
+        chmod 644 "$tmp"
+        mv "$tmp" "$file"
+    else
+        rm -f "$tmp"
+    fi
+}
+
+# css_header [LINE]
+css_header() {
+    echo "/* Generated by theme.sh — edits here are overwritten."
+    if [[ -n ${1:-} ]]; then
+        echo "   Active theme: ${C[name]}"
+        echo "   $1 */"
+    else
+        echo "   Active theme: ${C[name]} */"
+    fi
+}
+
+# For theme.lua, which wraps each colour in rgb() itself. env.lua reads mode.
 render_hypr() {
+    local role
     {
         echo "-- Generated by theme.sh — edits here are overwritten."
-        echo "-- Active theme: ${C[name]:-unknown}"
+        echo "-- Active theme: ${C[name]}"
         echo "return {"
-        local role
-        for role in crust mantle base surface0 surface1 overlay subtext text \
-                    rosewater red peach yellow green teal sapphire blue \
-                    lavender mauve pink; do
+        for role in "${ROLES[@]}"; do
             printf '    %-9s = "%s",\n' "$role" "${C[$role]}"
         done
-        # Not a colour: env.lua reads it to set GTK_THEME at login.
-        printf '    %-9s = "%s",\n' mode "${C[mode]:-dark}"
-        # Nor this: theme.lua's window-group bar is text.
-        printf '    %-9s = "%s",\n' font "${C[font]:-$DEFAULT_FONT}"
-        # The inactive window border, surface0 unless the theme says otherwise.
-        printf '    %-9s = "%s",\n' border "${C[border]:-${C[surface0]}}"
+        printf '    %-9s = "%s",\n' \
+            mode "${C[mode]}" \
+            font "${C[font]:-$DEFAULT_FONT}" \
+            border "${C[border]:-${C[surface0]}}"
         echo "}"
     } | emit "$CFG/hypr/colors.lua"
 }
 
-# GTK and the portal follow the theme's mode. color-scheme is what Firefox and
-# every portal-aware app read, and they change live; gtk-theme and icon-theme
-# are what GTK 3 reads. Without a session bus — install time, in a chroot —
-# gsettings fails and the system dconf defaults install.sh writes stay in
-# charge, which are dark like the default theme.
+define_colors() {
+    local role
+    for role in "${ROLES[@]}"; do
+        printf '@define-color %-9s #%s;\n' "$role" "${C[$role]}"
+    done
+}
+
+# The palette and the font, for lucent-shell and lucent-config. Two files,
+# because lucent-config's own stylesheet goes between them. The symbol fonts
+# stay behind the theme's, for the bar's icons.
+render_lucent_css() {
+    { css_header; define_colors; } | emit "$CFG/lucent/colors.css"
+    {
+        css_header
+        echo "* {"
+        printf '  font-family: "%s", "Symbols Nerd Font", "Font Awesome 6 Free", sans-serif;\n' \
+            "${C[font]:-$DEFAULT_FONT}"
+        echo "}"
+    } | emit "$CFG/lucent/font.css"
+}
+
+# ── GTK ───────────────────────────────────────────────────────────────────────
+
+# gsettings is what portal-aware apps and GTK 3 read, and it reaches running
+# ones. In a chroot it fails, and the dconf defaults install.sh writes apply.
 set_gtk_mode() {
     command -v gsettings >/dev/null || return 0
     local k=org.gnome.desktop.interface
-    if [[ ${C[mode]:-dark} == light ]]; then
+    if [[ ${C[mode]} == light ]]; then
         # prefer-light is GNOME 47's; older schemas only know default.
         gsettings set $k color-scheme prefer-light 2>/dev/null ||
             gsettings set $k color-scheme default 2>/dev/null || true
@@ -172,415 +214,58 @@ set_gtk_mode() {
         gsettings set $k gtk-theme  Adwaita-dark  2>/dev/null || true
         gsettings set $k icon-theme "${C[icons]:-Papirus-Dark}" 2>/dev/null || true
     fi
-    set_gtk_fonts
-}
-
-# The family follows the theme and the size stays what it was, because the
-# size is lucent-config's Look page's ("Interface font size"). A theme with no
-# mono gives monospace back to the system default.
-set_gtk_fonts() {
-    local k=org.gnome.desktop.interface cur size
-    cur="$(gsettings get $k font-name 2>/dev/null)" || return 0
-    cur="${cur//\'/}"
-    size="${cur##* }"
-    [[ $size =~ ^[0-9]+([.][0-9]+)?$ ]] || size=11
-    gsettings set $k font-name "${C[font]:-$DEFAULT_GTK_FONT} $size" 2>/dev/null || true
-    if [[ -n ${C[mono]:-} ]]; then
-        cur="$(gsettings get $k monospace-font-name 2>/dev/null)"
-        cur="${cur//\'/}"
-        size="${cur##* }"
-        [[ $size =~ ^[0-9]+([.][0-9]+)?$ ]] || size=11
-        gsettings set $k monospace-font-name "${C[mono]} $size" 2>/dev/null || true
+    set_gtk_font font-name "${C[font]:-$DEFAULT_GTK_FONT}"
+    if [[ -n ${C[mono]} ]]; then
+        set_gtk_font monospace-font-name "${C[mono]}"
     else
         gsettings reset $k monospace-font-name 2>/dev/null || true
     fi
 }
 
-# The font, in its own file beside colors.css, so lucent-config can take the
-# palette without the font: it keeps its monospace look unless a theme names a
-# font. The symbol fonts stay in the list behind the theme's, for the bar's icons.
-render_font_css() {
-    {
-        echo "/* Generated by theme.sh — edits here are overwritten."
-        echo "   Active theme: ${C[name]:-unknown} */"
-        echo "* {"
-        printf '  font-family: "%s", "Symbols Nerd Font", "Font Awesome 6 Free", sans-serif;\n' \
-            "${C[font]:-$DEFAULT_FONT}"
-        echo "}"
-    } | emit "$CFG/lucent/font.css"
+# The family only: the size is lucent-config's to set.
+set_gtk_font() {
+    local k=org.gnome.desktop.interface key="$1" family="$2" size
+    size="$(gsettings get $k "$key" 2>/dev/null)" || return 0
+    size="${size//\'/}"; size="${size##* }"
+    [[ $size =~ ^[0-9]+([.][0-9]+)?$ ]] || size=11
+    gsettings set $k "$key" "$family $size" 2>/dev/null || true
 }
 
-define_colors() {
-    local role
-    for role in crust mantle base surface0 surface1 overlay subtext text \
-                rosewater red peach yellow green teal sapphire blue \
-                lavender mauve pink; do
-        printf '@define-color %-9s #%s;\n' "$role" "${C[$role]}"
-    done
-}
-
-# The palette as GTK @define-color lines. The shell parses the same lines.
-render_gtk_css() {
-    local dest="$1"
-    {
-        echo "/* Generated by theme.sh — edits here are overwritten."
-        echo "   Active theme: ${C[name]:-unknown} */"
-        define_colors
-    } | emit "$dest"
-}
-
-# GTK apps get stock Adwaita or Adwaita-dark from set_gtk_mode; this puts the
-# palette on them. Two files, because the two toolkits take colour differently:
+# GTK 3's Adwaita has literal colours in its widget rules, so it needs rules of
+# our own, which are in theme-gtk3.css. libadwaita reads CSS variables. Plain
+# GTK 4 apps stay stock: no selector tells them from libadwaita's and
+# lucent-config's own widgets.
 #
-#   gtk-3.0/lucent.css  GTK 3's Adwaita writes literal colours into its widget
-#                       rules, so redefining its named colours (@theme_bg_color)
-#                       changes next to nothing. These are explicit rules for
-#                       the widgets: windows, views, sidebars, toolbars,
-#                       entries, buttons, checks, switches, sliders, tabs,
-#                       scrollbars, menus, popovers, tooltips.
-#   gtk-4.0/lucent.css  libadwaita (1.6 and later) reads its colours from CSS
-#                       variables, so libadwaita apps — file-roller — follow
-#                       from a handful of them. Plain GTK 4 apps (pavucontrol)
-#                       stay stock: rules for them would land on lucent-config
-#                       and on libadwaita's own widgets too, and there is no
-#                       selector that tells them apart.
-#
-# Every GTK 3 toplevel — window, dialog, message dialog, menu, tooltip — has
-# the style class "background", so the rules hang off that, minus the GTK 3
-# window that is already themed and must be left alone: wofi's (#window), whose
-# own stylesheet would otherwise be overridden.
-#
-# Each file is @imported by its toolkit's gtk.css, one line added at the top if
-# missing, so a hand-written gtk.css is never overwritten. GTK rereads them
-# when the GTK theme changes: a switch between a dark and a light theme
-# recolours open windows; between two dark ones, windows opened after the
-# switch have the new colours.
+# GTK rereads these when the GTK theme's name changes, so a switch between dark
+# and light recolours open windows and one between two dark themes does not.
 render_gtk_user_css() {
-    local P='.background:not(#window)'
-    {
-        echo "/* Generated by theme.sh — edits here are overwritten."
-        echo "   Active theme: ${C[name]:-unknown}"
-        echo "   Imported by gtk.css; see theme.sh's render_gtk_user_css. */"
-        gtk_named_colors
-        cat <<CSS
-
-/* ── windows and their parts ─────────────────────────────────────────────── */
-${P} {
-  background-color: @lucent_base;
-  color: @lucent_text;
-}
-
-${P} headerbar,
-${P} .titlebar,
-${P} menubar,
-${P} toolbar,
-${P} .toolbar,
-${P} .inline-toolbar,
-${P} statusbar,
-${P} .statusbar,
-${P} actionbar,
-${P} searchbar {
-  background-color: @lucent_mantle;
-  background-image: none;
-  color: @lucent_text;
-  border-color: @lucent_surface0;
-  box-shadow: none;
-}
-
-${P} scrolledwindow,
-${P} viewport,
-${P} .view,
-${P} iconview,
-${P} treeview,
-${P} textview text,
-${P} list,
-${P} row {
-  background-color: @lucent_base;
-  color: @lucent_text;
-}
-
-${P} .sidebar,
-${P} .sidebar .view,
-${P} .sidebar row,
-${P} placessidebar,
-${P} placessidebar row,
-${P} stacksidebar,
-${P} stacksidebar row,
-${P} .shortcuts-pane,
-${P} .shortcuts-pane .view {
-  background-color: @lucent_mantle;
-  color: @lucent_subtext;
-}
-
-${P} .view:selected,
-${P} iconview:selected,
-${P} treeview:selected,
-${P} row:selected,
-${P} flowboxchild:selected,
-${P} .sidebar .view:selected,
-${P} .sidebar row:selected,
-${P} placessidebar row:selected,
-${P} stacksidebar row:selected,
-${P} .shortcuts-pane .view:selected,
-${P} entry selection,
-${P} textview text selection,
-${P} label selection {
-  background-color: @lucent_mauve;
-  color: @lucent_crust;
-}
-
-${P} treeview header button {
-  background-color: @lucent_mantle;
-  background-image: none;
-  color: @lucent_subtext;
-  border-color: @lucent_surface0;
-  box-shadow: none;
-}
-
-${P} separator {
-  background-color: @lucent_surface0;
-}
-
-/* GtkPaned's handle is several pixels wide, and a status bar beside a sidebar
-   leaves its foot showing: filled to match, with a 1px line on its edge. */
-${P} paned > separator {
-  background-color: @lucent_mantle;
-  background-image: linear-gradient(@lucent_surface0, @lucent_surface0);
-  background-size: 1px 100%;
-  background-repeat: no-repeat;
-  background-position: left;
-}
-
-${P} frame > border,
-${P} .frame {
-  border-color: @lucent_surface0;
-}
-
-${P} link,
-${P} *:link {
-  color: @lucent_mauve;
-}
-
-${P} label:disabled {
-  color: @lucent_overlay;
-}
-
-/* ── entries ──────────────────────────────────────────────────────────────── */
-${P} entry,
-${P} spinbutton:not(.vertical) {
-  background-color: @lucent_crust;
-  background-image: none;
-  color: @lucent_text;
-  border-color: @lucent_surface0;
-  box-shadow: none;
-}
-
-${P} entry:focus,
-${P} spinbutton:focus:not(.vertical) {
-  border-color: @lucent_mauve;
-  box-shadow: inset 0 0 0 1px @lucent_mauve;
-}
-
-/* ── buttons ──────────────────────────────────────────────────────────────── */
-${P} button {
-  background-color: @lucent_surface0;
-  background-image: none;
-  color: @lucent_text;
-  border-color: @lucent_surface0;
-  box-shadow: none;
-  text-shadow: none;
-  -gtk-icon-shadow: none;
-}
-
-${P} button:hover {
-  background-color: @lucent_surface1;
-  border-color: @lucent_surface1;
-}
-
-/* Flat buttons — toolbars, header bars, sidebars, path bars — stay flat. */
-${P} button.flat,
-${P} headerbar button,
-${P} toolbar button,
-${P} .toolbar button,
-${P} .inline-toolbar button,
-${P} .sidebar button,
-${P} .path-bar button,
-${P} .path-bar-button,
-${P} notebook > header button {
-  background-color: transparent;
-  border-color: transparent;
-}
-
-${P} button.flat:hover,
-${P} headerbar button:hover,
-${P} toolbar button:hover,
-${P} .toolbar button:hover,
-${P} .inline-toolbar button:hover,
-${P} .sidebar button:hover,
-${P} .path-bar button:hover,
-${P} .path-bar-button:hover,
-${P} notebook > header button:hover {
-  background-color: @lucent_surface0;
-}
-
-${P} button:active,
-${P} button:checked,
-${P} button.suggested-action {
-  background-color: @lucent_mauve;
-  border-color: @lucent_mauve;
-  color: @lucent_crust;
-}
-
-${P} button.destructive-action {
-  background-color: @lucent_red;
-  border-color: @lucent_red;
-  color: @lucent_crust;
-}
-
-${P} button:disabled {
-  background-color: transparent;
-  color: @lucent_overlay;
-}
-
-/* ── checks, radios, switches, sliders, bars ─────────────────────────────── */
-${P} check,
-${P} radio {
-  background-color: @lucent_crust;
-  background-image: none;
-  border: 1px solid @lucent_surface1;
-  color: @lucent_crust;
-  box-shadow: none;
-}
-
-${P} check:checked,
-${P} check:indeterminate,
-${P} radio:checked {
-  background-color: @lucent_mauve;
-  border-color: @lucent_mauve;
-  color: @lucent_crust;
-}
-
-${P} switch {
-  background-color: @lucent_surface0;
-  background-image: none;
-  border-color: @lucent_surface0;
-  color: @lucent_text;
-}
-
-${P} switch:checked {
-  background-color: @lucent_mauve;
-  border-color: @lucent_mauve;
-  color: @lucent_crust;
-}
-
-${P} switch slider,
-${P} scale slider {
-  background-color: @lucent_text;
-  background-image: none;
-  border-color: @lucent_surface1;
-  box-shadow: none;
-}
-
-${P} scale trough,
-${P} progressbar trough,
-${P} levelbar trough {
-  background-color: @lucent_surface0;
-  background-image: none;
-  border-color: @lucent_surface0;
-}
-
-${P} scale highlight,
-${P} progressbar progress,
-${P} levelbar block.filled {
-  background-color: @lucent_mauve;
-  background-image: none;
-  border-color: @lucent_mauve;
-}
-
-/* ── tabs and scrollbars ─────────────────────────────────────────────────── */
-${P} notebook > header {
-  background-color: @lucent_mantle;
-  border-color: @lucent_surface0;
-}
-
-${P} notebook > header tab {
-  color: @lucent_subtext;
-}
-
-${P} notebook > header tab:checked {
-  color: @lucent_text;
-  box-shadow: inset 0 -3px @lucent_mauve;
-}
-
-${P} notebook > stack:not(:only-child) {
-  background-color: @lucent_base;
-}
-
-${P} scrollbar {
-  background-color: transparent;
-  border-color: transparent;
-}
-
-${P} scrollbar slider {
-  background-color: @lucent_surface1;
-}
-
-${P} scrollbar slider:hover {
-  background-color: @lucent_overlay;
-}
-
-${P} .rubberband,
-${P} rubberband {
-  background-color: alpha(@lucent_mauve, 0.25);
-  border: 1px solid @lucent_mauve;
-}
-
-/* ── menus, popovers, tooltips ────────────────────────────────────────────── */
-${P} menu,
-${P} .menu,
-${P} .context-menu,
-popover${P},
-tooltip${P} {
-  background-color: @lucent_mantle;
-  color: @lucent_text;
-  border: 1px solid @lucent_surface0;
-}
-
-${P} menu menuitem,
-${P} .menu menuitem {
-  color: @lucent_text;
-}
-
-${P} menu menuitem:hover,
-${P} .menu menuitem:hover,
-${P} menubar > menuitem:hover {
-  background-color: @lucent_mauve;
-  color: @lucent_crust;
-}
-
-${P} menu menuitem:disabled,
-${P} .menu menuitem:disabled {
-  color: @lucent_overlay;
-}
-
-${P} menu separator,
-${P} .menu separator {
-  background-color: @lucent_surface0;
-}
-
-tooltip${P} * {
-  color: @lucent_text;
-}
-CSS
-    } | emit "$CFG/gtk-3.0/lucent.css"
+    local from="Imported by gtk.css; see theme.sh's render_gtk_user_css."
+    { css_header "$from"; gtk_named_colors; cat "$GTK3_RULES"; } | emit "$CFG/gtk-3.0/lucent.css"
     ensure_css_import "$CFG/gtk-3.0/gtk.css"
+    { css_header "$from"; gtk_named_colors; libadwaita_css; } | emit "$CFG/gtk-4.0/lucent.css"
+    ensure_css_import "$CFG/gtk-4.0/gtk.css"
+}
 
-    {
-        echo "/* Generated by theme.sh — edits here are overwritten."
-        echo "   Active theme: ${C[name]:-unknown}"
-        echo "   Imported by gtk.css; see theme.sh's render_gtk_user_css. */"
-        gtk_named_colors
-        cat <<CSS
+# lucent_* for our rules, prefixed because named colours are global and an app's
+# own @text must not change, and GTK's theme_*, which some apps' CSS uses.
+gtk_named_colors() {
+    local role
+    for role in crust mantle base surface0 surface1 overlay subtext text red mauve; do
+        printf '@define-color lucent_%-8s #%s;\n' "$role" "${C[$role]}"
+    done
+    printf '@define-color %-24s #%s;\n' \
+        theme_bg_color "${C[base]}" theme_fg_color "${C[text]}" \
+        theme_base_color "${C[base]}" theme_text_color "${C[text]}" \
+        theme_selected_bg_color "${C[mauve]}" theme_selected_fg_color "${C[crust]}" \
+        theme_unfocused_bg_color "${C[base]}" theme_unfocused_fg_color "${C[text]}" \
+        theme_unfocused_base_color "${C[base]}" theme_unfocused_text_color "${C[text]}" \
+        theme_unfocused_selected_bg_color "${C[mauve]}" \
+        theme_unfocused_selected_fg_color "${C[crust]}" \
+        insensitive_fg_color "${C[overlay]}" borders "${C[surface0]}"
+}
+
+libadwaita_css() {
+    cat <<CSS
 
 /* libadwaita's colours. Plain GTK 4 apps do not read these. */
 :root {
@@ -607,68 +292,28 @@ CSS
   --accent-color: #${C[mauve]};
 }
 CSS
-    } | emit "$CFG/gtk-4.0/lucent.css"
-    ensure_css_import "$CFG/gtk-4.0/gtk.css"
 }
 
-# The palette as named colours: lucent_* for the rules above (prefixed, since
-# named colours are global and an app's own @text or @red must not change
-# under it), and GTK's own theme_* names, which some apps' stylesheets use —
-# swayosd's, for one.
-gtk_named_colors() {
-    local role
-    for role in crust mantle base surface0 surface1 overlay subtext text red mauve; do
-        printf '@define-color lucent_%-8s #%s;\n' "$role" "${C[$role]}"
-    done
-    printf '@define-color %-24s #%s;\n' \
-        theme_bg_color "${C[base]}" theme_fg_color "${C[text]}" \
-        theme_base_color "${C[base]}" theme_text_color "${C[text]}" \
-        theme_selected_bg_color "${C[mauve]}" theme_selected_fg_color "${C[crust]}" \
-        theme_unfocused_bg_color "${C[base]}" theme_unfocused_fg_color "${C[text]}" \
-        theme_unfocused_base_color "${C[base]}" theme_unfocused_text_color "${C[text]}" \
-        theme_unfocused_selected_bg_color "${C[mauve]}" \
-        theme_unfocused_selected_fg_color "${C[crust]}" \
-        insensitive_fg_color "${C[overlay]}" borders "${C[surface0]}"
-}
-
-# One line at the top of a stylesheet (gtk.css, userChrome.css), added if it is
-# not there. @import has to come before any rule, so it goes first; whatever
-# else the file holds stays.
+# @import has to come before any rule, so it goes at the top of the file and the
+# rest of it is kept.
 ensure_css_import() {
-    local conf="$1" line='@import url("lucent.css");' tmp
-    if [[ -f $conf ]] && grep -qF "$line" "$conf"; then
-        return 0
-    fi
+    local conf="$1" line='@import url("lucent.css");'
+    grep -qsF "$line" "$conf" && return 0
     mkdir -p "${conf%/*}"
-    tmp="$(mktemp "${conf}.XXXXXX")" || return 0
-    # An if, not `[[ -f ]] && cat`: with no gtk.css yet that && is the
-    # group's last command, its failure fails the write, and the import was
-    # never added on exactly the machines that needed it.
-    {
-        echo "$line"
-        if [[ -f $conf ]]; then cat "$conf"; fi
-    } > "$tmp" && chmod 644 "$tmp" && mv "$tmp" "$conf" || rm -f "$tmp"
+    replace "$conf" prepend "$line" "$conf"
 }
 
-# Firefox's toolbars, tabs, address bar and menus. With its "System theme"
-# Firefox takes the toolbar colour from GTK's header bar, but in practice it
-# came out stock grey whatever gtk.css said, so the palette goes straight into
-# Firefox's own colour variables, through userChrome.css. Firefox renames those
-# between versions, so both generations are written: 158's and Fedora 44's 150.
-#
-# For every profile in profiles.ini — under ~/.config/mozilla/firefox, where
-# Firefox keeps new profiles now, and ~/.mozilla/firefox, where older installs
-# have them:
-#
-#   chrome/lucent.css    the variables; rewritten on every switch
-#   chrome/userChrome.css  one @import of it, added at the top if missing
-#   user.js              toolkit.legacyUserProfileCustomizations.stylesheets,
-#                        without which Firefox ignores userChrome.css; added
-#                        if missing
-#
-# Firefox reads userChrome.css only at start: a theme switch reaches it on its
-# next start. A profile created after the last switch is themed by the next
-# login (autostart.lua runs `theme.sh --firefox`) or the next switch.
+prepend() {
+    echo "$1"
+    if [[ -f $2 ]]; then cat "$2"; fi
+}
+
+# ── Firefox ───────────────────────────────────────────────────────────────────
+
+# Every profile in profiles.ini gets the palette as chrome/lucent.css, an import
+# of it in userChrome.css, and the pref without which Firefox ignores that.
+# Firefox reads them only at start, so autostart.lua runs --firefox for a
+# profile made since the last switch.
 render_firefox() {
     local root ini rel path dir
     for root in "$CFG/mozilla/firefox" "$HOME/.mozilla/firefox"; do
@@ -690,13 +335,15 @@ render_firefox() {
     done
 }
 
+# Firefox's own colour variables, which do not follow GTK. It renames them
+# between versions and ignores names it does not know, hence the two sets.
 firefox_css() {
     local base="#${C[base]}" mantle="#${C[mantle]}" crust="#${C[crust]}" \
           s0="#${C[surface0]}" s1="#${C[surface1]}" text="#${C[text]}" \
           sub="#${C[subtext]}" accent="#${C[mauve]}"
     cat <<CSS
 /* Generated by theme.sh — edits here are overwritten.
-   Active theme: ${C[name]:-unknown}
+   Active theme: ${C[name]}
    Imported by userChrome.css; see theme.sh's render_firefox. */
 :root {
   --toolbox-background-color: ${mantle} !important;
@@ -768,41 +415,38 @@ ensure_line() {
     printf '%s\n' "$line" >> "$file"
 }
 
-# `theme.sh --firefox`: the current theme into Firefox's profiles and nothing
-# else, for autostart.lua to catch a profile made since the last switch.
 firefox_only() {
     local slug
     slug="$(cat "$ACTIVE_FILE" 2>/dev/null)" || return 0
     [[ -f "$THEME_DIR/$slug.theme" ]] || return 0
-    load_theme "$THEME_DIR/$slug.theme"
+    load_theme "$THEME_DIR/$slug.theme" C
     render_firefox
 }
 
-# wofi cannot @import: it hands GTK the stylesheet as a string, so GTK has no idea
-# where the file lives and resolves a relative @import against the current
-# working directory — which is wherever the launcher happened to be started
-# from. The colours are written into style.css between markers instead.
+# ── wofi, foot, mako, hyprlock ────────────────────────────────────────────────
+
+# wofi hands GTK its stylesheet as a string, so an @import would be looked up in
+# whatever directory it was started from. The colours go between markers instead.
 patch_wofi_css() {
-    local conf="$CFG/wofi/style.css" tmp
+    local conf="$CFG/wofi/style.css"
     [[ -w $conf ]] || return 0
     if ! grep -q "$WOFI_MARK_BEGIN" "$conf" || ! grep -q "$WOFI_MARK_END" "$conf"; then
         printf 'theme.sh: %s has no theme markers; wofi keeps its current colours\n' \
             "$conf" >&2
         return 0
     fi
-    tmp="$(mktemp "${conf}.XXXXXX")" || return 0
-    {
-        sed "/$WOFI_MARK_BEGIN/q" "$conf"
-        define_colors
-        printf '* { font-family: "%s", sans-serif; }\n' "${C[font]:-$DEFAULT_FONT}"
-        sed -n "/$WOFI_MARK_END/,\$p" "$conf"
-    } > "$tmp" && chmod 644 "$tmp" && mv "$tmp" "$conf" || rm -f "$tmp"
+    replace "$conf" wofi_css "$conf"
+}
+
+wofi_css() {
+    sed "/$WOFI_MARK_BEGIN/q" "$1"
+    define_colors
+    printf '* { font-family: "%s", sans-serif; }\n' "${C[font]:-$DEFAULT_FONT}"
+    sed -n "/$WOFI_MARK_END/,\$p" "$1"
 }
 
 # foot 1.26 renamed [colors] to [colors-dark] and [colors-light], and 1.28
-# removed the old name; Ubuntu 26.04 has 1.25 and Fedora 43 1.24, which know
-# only [colors]. So the section is chosen by the version installed, and the
-# new one if foot cannot be asked.
+# removed the old name. Ubuntu 26.04 has 1.25.
 foot_has_color_themes() {
     local v
     v="$(foot --version 2>/dev/null | sed -n 's/^foot version: \([0-9]*\.[0-9]*\).*/\1/p')"
@@ -810,52 +454,20 @@ foot_has_color_themes() {
     (( ${v%%.*} > 1 || ${v#*.} >= 26 ))
 }
 
-# A theme's `terminal` names the theme whose palette foot gets. Rendered by
-# loading that theme into C for the length of render_foot_palette and putting
-# this one back, so the renderer has one palette to read. A missing theme is a
-# warning, not a failure: the terminal falls back to this theme's own colours.
+# The palette is T's; the font and the opacity are the desktop theme's.
 render_foot() {
-    local other="${C[terminal]:-}" key
-    if [[ -z $other ]]; then
-        render_foot_palette
-        return
-    fi
-    if [[ ! -f $THEME_DIR/$other.theme ]]; then
-        printf 'theme.sh: terminal theme %s not found; using %s\n' \
-            "$other" "${C[name]:-this theme}" >&2
-        render_foot_palette
-        return
-    fi
-    local -A outer=()
-    for key in "${!C[@]}"; do outer[$key]="${C[$key]}"; done
-    load_theme "$THEME_DIR/$other.theme"
-    # The font and the opacity are the desktop theme's, not the terminal
-    # palette's.
-    unset 'C[mono]' 'C[terminal_alpha]'
-    [[ -n ${outer[mono]:-} ]] && C[mono]="${outer[mono]}"
-    [[ -n ${outer[terminal_alpha]:-} ]] && C[terminal_alpha]="${outer[terminal_alpha]}"
-    C[name]="${outer[name]:-} (terminal: ${C[name]:-$other})"
-    render_foot_palette
-    C=()
-    for key in "${!outer[@]}"; do C[$key]="${outer[$key]}"; done
-}
-
-render_foot_palette() {
-    local mode="${C[mode]:-dark}"
+    local mode="${T[mode]}" n role=(_ red green yellow blue pink teal)
     {
         echo "# Generated by theme.sh — edits here are overwritten."
-        echo "# Active theme: ${C[name]:-unknown}"
+        echo "# Active theme: ${T[name]}"
         echo
-        # foot.ini's font= comes before its include of this file, so a
-        # theme's mono replaces it. The Nerd Font symbols follow as a
-        # fallback, for prompts that draw icons.
-        if foot_has_color_themes || [[ -n ${C[mono]:-} ]]; then
+        if foot_has_color_themes || [[ -n ${C[mono]} ]]; then
             echo "[main]"
         fi
-        [[ -n ${C[mono]:-} ]] &&
+        # In place of foot.ini's, which comes before its include of this file.
+        [[ -n ${C[mono]} ]] &&
             echo "font=${C[mono]}:size=11.5, Symbols Nerd Font Mono:size=11.5"
         if foot_has_color_themes; then
-            # The light section also makes dimmed text blend towards white.
             echo "initial-color-theme=$mode"
             echo
             echo "[colors-$mode]"
@@ -863,8 +475,7 @@ render_foot_palette() {
             echo
             echo "[colors]"
         fi
-        # foot.ini's translucency over a dark wallpaper only greys a light
-        # theme out, so a light one is opaque.
+        # Translucent over a dark wallpaper, a light palette only turns grey.
         if [[ -n ${C[terminal_alpha]:-} ]]; then
             echo "alpha=${C[terminal_alpha]}"
         elif [[ $mode == light ]]; then
@@ -872,45 +483,41 @@ render_foot_palette() {
         else
             echo "alpha=0.95"
         fi
-        echo "foreground=${C[terminal_text]:-${C[text]}}"
-        echo "background=${C[base]}"
-        echo "selection-foreground=${C[base]}"
-        echo "selection-background=${C[rosewater]}"
-        echo "cursor=${C[base]} ${C[rosewater]}"
-        echo "urls=${C[rosewater]}"
+        echo "foreground=${T[terminal_text]:-${T[text]}}"
+        echo "background=${T[base]}"
+        echo "selection-foreground=${T[base]}"
+        echo "selection-background=${T[rosewater]}"
+        echo "cursor=${T[base]} ${T[rosewater]}"
+        echo "urls=${T[rosewater]}"
         echo
-        # Black and white are the two ANSI colours that assume a background.
-        # Programs print "black" as text and "white" as a fill, so on a light
-        # theme black has to be dark and white light — the swap every light
-        # terminal scheme makes.
+        # Programs print ANSI black as text and white as a fill, so on a light
+        # palette black has to be dark and white light.
         if [[ $mode == light ]]; then
-            echo "regular0=${C[subtext]}"
-            echo "bright0=${C[overlay]}"
-            echo "regular7=${C[surface1]}"
-            echo "bright7=${C[surface0]}"
+            echo "regular0=${T[subtext]}"
+            echo "bright0=${T[overlay]}"
+            echo "regular7=${T[surface1]}"
+            echo "bright7=${T[surface0]}"
         else
-            echo "regular0=${C[surface1]}"
-            echo "bright0=${C[overlay]}"
-            echo "regular7=${C[subtext]}"
-            echo "bright7=${C[text]}"
+            echo "regular0=${T[surface1]}"
+            echo "bright0=${T[overlay]}"
+            echo "regular7=${T[subtext]}"
+            echo "bright7=${T[text]}"
         fi
-        local n role=(_ red green yellow blue pink teal)
         for n in 1 2 3 4 5 6; do
-            echo "regular$n=${C[${role[n]}]}"
-            echo "bright$n=${C[${role[n]}]}"
+            echo "regular$n=${T[${role[n]}]}"
+            echo "bright$n=${T[${role[n]}]}"
         done
     } | emit "$CFG/foot/colors.ini"
 }
 
-# mako has no variables, so the colours and every section that sets one live
-# here. config includes this before declaring any section of its own.
+# mako has no variables, so every section that sets a colour is here. Its config
+# includes this before declaring any section of its own.
 render_mako() {
     {
         echo "# Generated by theme.sh — edits here are overwritten."
-        echo "# Active theme: ${C[name]:-unknown}"
+        echo "# Active theme: ${C[name]}"
         echo
-        # After config's own font=, which this include follows, so it wins.
-        [[ -n ${C[font]:-} ]] && echo "font=${C[font]} 11"
+        [[ -n ${C[font]} ]] && echo "font=${C[font]} 11"
         echo "background-color=#${C[base]}e6"
         echo "text-color=#${C[text]}"
         echo "border-color=#${C[mauve]}"
@@ -933,13 +540,13 @@ render_mako() {
     } | emit "$CFG/mako/colors"
 }
 
-# hyprlock keeps its palette inline. Replace the value of each `$name = rgb(..)`
-# line and the two hex literals inside the pango markup, leaving all else alone.
+# In place rather than an include: a mistake in hyprlock's config locks you out,
+# and it has no way to check one.
 patch_hyprlock() {
-    local conf="$CFG/hypr/hyprlock.conf" tmp
+    local conf="$CFG/hypr/hyprlock.conf"
     [[ -w $conf ]] || return 0
-    tmp="$(mktemp "${conf}.XXXXXX")"
-    awk -v c_text="${C[text]}"       -v c_mauve="${C[mauve]}" \
+    # shellcheck disable=SC2016  # awk's $, not the shell's
+    replace "$conf" awk -v c_text="${C[text]}"       -v c_mauve="${C[mauve]}" \
         -v c_red="${C[red]}"         -v c_surface="${C[surface0]}" \
         -v c_subtext="${C[subtext]}" \
         -v font="${C[font]:-$DEFAULT_FONT}" '
@@ -951,7 +558,7 @@ patch_hyprlock() {
         # Pango markup inside hyprlang escapes "#" as "##".
         /placeholder_text/ { sub(/##[0-9a-fA-F]{6}/, "##" c_subtext); print; next }
         /fail_text/        { sub(/##[0-9a-fA-F]{6}/, "##" c_red);     print; next }
-        # The family is replaced and a weight after it kept: "<font> ExtraBold".
+        # A weight after the family is kept: "<font> ExtraBold".
         /^[[:space:]]*font_family[[:space:]]*=/ {
             match($0, /^[[:space:]]*font_family[[:space:]]*=[[:space:]]*/)
             w = ""
@@ -959,18 +566,15 @@ patch_hyprlock() {
             print substr($0, 1, RLENGTH) font w; next
         }
         { print }
-    ' "$conf" > "$tmp" && chmod 644 "$tmp" && mv "$tmp" "$conf" || rm -f "$tmp"
+    ' "$conf"
 }
 
-# foot reads colors.ini once, at start, and has no reload. But a terminal
-# takes new colours from escape sequences in its own output, so each open
-# window is recoloured by writing them to its pty: OSC 4 for the sixteen
-# palette entries, 10 and 11 for foreground and background (foot accepts the
-# alpha as a [percent] prefix), 12 for the cursor, 17 and 19 for the
-# selection. The sequences are built from the colors.ini just written, so
-# there is one palette, not two. The URL colour has no sequence and stays as
-# it was until the window is reopened, and a program that resets the palette
-# (OSC 104) gets the colours foot started with.
+# ── the running session ───────────────────────────────────────────────────────
+
+# foot reads colors.ini only at start, but takes new colours from escape
+# sequences in its output, so they are written to each window's pty: OSC 4 for
+# the palette, 10 and 11 for text and background ([percent] is the opacity), 12
+# for the cursor, 17 and 19 for the selection.
 recolor_foot() {
     local ini="$CFG/foot/colors.ini" seq pid child pts
     [[ -r $ini ]] || return 0
@@ -992,8 +596,7 @@ recolor_foot() {
             }
         }' "$ini")"
     [[ -n $seq ]] || return 0
-    # A foot window's pty is the one its child, the shell, has open. Every
-    # terminal of a foot --server shows up as a child of the server.
+    # A window's pty is the one its child, the shell, has open.
     for pid in $(pgrep -u "$UID" -x foot); do
         for child in $(pgrep -P "$pid"); do
             pts="$(readlink "/proc/$child/fd/0" 2>/dev/null)" || continue
@@ -1003,10 +606,8 @@ recolor_foot() {
     done
 }
 
-# The starch lattice comes in a dark and a light render. When the wallpaper
-# is one of them, a theme of the other mode swaps it for its twin at the
-# same size: the dark lattice behind a light theme read as a hole in the
-# desktop. Any other wallpaper is somebody's choice and is left alone.
+# The starch lattice wallpaper comes dark and light. If it is in use, the one for
+# the theme's mode takes its place; any other wallpaper is left alone.
 match_wallpaper() {
     local active="$CFG/hypr/.active-wallpaper" img name dir want
     local script="$CFG/hypr/scripts/wallpaper.sh"
@@ -1014,7 +615,7 @@ match_wallpaper() {
     img="$(<"$active")"
     dir="${img%/*}"; name="${img##*/}"
     [[ $name =~ ^starch-lattice(-light)?-([0-9]+x[0-9]+)\.png$ ]] || return 0
-    if [[ ${C[mode]:-dark} == light ]]; then
+    if [[ ${C[mode]} == light ]]; then
         want="$dir/starch-lattice-light-${BASH_REMATCH[2]}.png"
     else
         want="$dir/starch-lattice-${BASH_REMATCH[2]}.png"
@@ -1028,10 +629,7 @@ match_wallpaper() {
 }
 
 reload_apps() {
-    [[ $RELOAD -eq 1 ]] || return 0
     hyprctl reload >/dev/null 2>&1 || true
-    # The shell watches the palette itself and restarts only for a new icon
-    # theme.
     "$CFG/hypr/scripts/bar.sh" --theme 2>/dev/null || true
     makoctl reload >/dev/null 2>&1 || true
     recolor_foot
@@ -1039,36 +637,43 @@ reload_apps() {
 
 apply() {
     local slug="$1"
-    load_theme "$THEME_DIR/$slug.theme"
+    load_themes "$slug"
     render_hypr
-    render_gtk_css "$CFG/lucent/colors.css"
-    render_font_css
+    render_lucent_css
     patch_wofi_css
     render_foot
     render_mako
     patch_hyprlock
-    # Before set_gtk_mode: GTK 3 rereads gtk.css when the theme name changes,
-    # so the rules have to be in place when it does.
+    # Before set_gtk_mode, whose change of theme name is when GTK 3 rereads it.
     render_gtk_user_css
     render_firefox
     set_gtk_mode
     match_wallpaper
     printf '%s\n' "$slug" > "$ACTIVE_FILE"
-    reload_apps
-    [[ $RELOAD -eq 1 ]] && note "Theme" "${C[name]:-$slug}"
-    return 0
+    if [[ $RELOAD -eq 1 ]]; then
+        reload_apps
+        note "Theme" "${C[name]}"
+    fi
 }
 
+# Themes that share a display name have their slug after it, so that the name is
+# enough to tell which one was picked.
 list_themes() {
-    local f slug name
+    local f i label slugs=() names=()
+    local -A seen=()
     [[ -d $THEME_DIR ]] || die "no theme directory: $THEME_DIR"
-    shopt -s nullglob
     for f in "$THEME_DIR"/*.theme; do
-        slug="${f##*/}"; slug="${slug%.theme}"
-        name="$(sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*//p' "$f" | head -1)"
-        printf '%s\t%s\n' "$slug" "${name:-$slug}"
+        [[ -f $f ]] || continue
+        slugs+=("$(basename "$f" .theme)")
+        names+=("$(sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*//p' "$f" | head -1)")
+        label="${names[-1]:=${slugs[-1]}}"
+        seen["$label"]+=x
     done
-    shopt -u nullglob
+    for i in "${!slugs[@]}"; do
+        label="${names[i]}"
+        [[ ${seen["$label"]} == x ]] || label+=" (${slugs[i]})"
+        printf '%s\t%s\n' "${slugs[i]}" "$label"
+    done
 }
 
 # --no-reload can precede any other argument.
@@ -1086,8 +691,6 @@ case "${1:-}" in
         mapfile -t rows < <(list_themes)
         [[ ${#rows[@]} -gt 0 ]] || die "no themes in $THEME_DIR"
         current="$(cat "$ACTIVE_FILE" 2>/dev/null || true)"
-        # Display names go to wofi; the slug is recovered by position, so a
-        # name containing anything at all is safe.
         choice="$(printf '%s\n' "${rows[@]#*$'\t'}" \
             | wofi --dmenu --prompt "Theme${current:+ (${current})}" \
                    --width 420 --height 400 --cache-file /dev/null --insensitive)" || exit 0

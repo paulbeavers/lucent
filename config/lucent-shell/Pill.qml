@@ -1,6 +1,6 @@
-// One module in the bar: a label on a rounded background, with clicks, scroll
-// and a tooltip. Padding 10px either side (6 in the panel, below), margin 2px
-// either side (1 in the panel), radius 8; the height is Settings.pillHeight.
+// One module in the bar: a label on a rounded background, with clicks, scroll and
+// a tooltip. Everything is tighter in the panel, where the modules share a strip
+// with the dock.
 
 import QtQuick
 
@@ -8,21 +8,17 @@ Item {
     id: pill
 
     property string text: ""
-    // A glyph drawn beside the text, 4px from it: a fixed gap rather than
-    // spaces in the text, so it is the same whatever the font's space.
+    // Apart from the text, so that the gap does not depend on the font's space.
     property string icon: ""
     property color fg: Theme.c("text")
     property color bg: "transparent"
     property color hoverBg: bg
     property color hoverFg: fg
     property string tip: ""
+    // Only for text made here: it is drawn as HTML.
     property bool richTip: false
-    // Tighter in the panel, where the status modules share one strip with
-    // the workspaces and the dock that follows them, and the dock moves
-    // right as workspaces 6-10 appear; 10 in the top bar's islands.
     property int padX: Settings.panelMode ? 6 : 10
     property int fontSize: 14
-    // Glyphs sit a little larger than the figures beside them.
     property int iconSize: fontSize + 2
     property int fontWeight: Font.DemiBold
     readonly property bool hovered: mouse.containsMouse
@@ -51,23 +47,21 @@ Item {
             anchors.centerIn: parent
             spacing: pill.icon !== "" && pill.text !== "" ? 4 : 0
 
-            Text {
+            Label {
                 visible: pill.icon !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: pill.icon
                 color: pill.hovered ? pill.hoverFg : pill.fg
-                font.family: Theme.font
                 font.pixelSize: pill.iconSize
                 font.weight: pill.fontWeight
                 Behavior on color { ColorAnimation { duration: 150 } }
             }
 
-            Text {
+            Label {
                 visible: pill.text !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: pill.text
                 color: pill.hovered ? pill.hoverFg : pill.fg
-                font.family: Theme.font
                 font.pixelSize: pill.fontSize
                 font.weight: pill.fontWeight
                 Behavior on color { ColorAnimation { duration: 150 } }

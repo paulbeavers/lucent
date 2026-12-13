@@ -1,8 +1,8 @@
 --------------------------------------------------------------------------------
 --  Environment variables
 --
---  Exported into the Hyprland session. Launched via uwsm these also reach
---  systemd user services, which is why the portals behave correctly.
+--  Vendor-specific GPU variables are not here: the installer detects the
+--  hardware and writes gpu.lua.
 --------------------------------------------------------------------------------
 
 -- Toolkit backends: force native Wayland where it works, fall back to X11.
@@ -26,9 +26,6 @@ hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_THEME", "Adwaita")
 hl.env("HYPRCURSOR_SIZE", "24")
 
--- Vendor-specific GPU variables are NOT set here; the installer detects the
--- hardware and writes gpu.lua, which hyprland.lua requires.
-
 hl.env("EDITOR", "nvim")
 hl.env("VISUAL", "nvim")
 hl.env("MOZ_ENABLE_WAYLAND", "1")
@@ -36,9 +33,7 @@ hl.env("MOZ_ENABLE_WAYLAND", "1")
 -- Many Electron apps still default to XWayland; this nudges newer ones over.
 hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
 
--- GTK 3 follows the colour theme's mode, which theme.sh writes into
--- colors.lua. Environment variables are read at login, so a switch between a
--- light and a dark theme reaches GTK_THEME then; color-scheme, which Firefox
--- reads, changes immediately. Dark if colors.lua is not there yet.
+-- GTK 3 follows the theme's mode, from the colors.lua theme.sh writes. This is
+-- read at login, so switching between light and dark reaches it then.
 local has_colors, colors = pcall(require, "colors")
 hl.env("GTK_THEME", (has_colors and colors.mode == "light") and "Adwaita" or "Adwaita:dark")

@@ -1,5 +1,5 @@
-// Red while something records the screen or the microphone: a PipeWire
-// stream capturing video or audio. The tooltip says which apps.
+// Shown while a PipeWire stream captures video or audio. A recorder that uses
+// Hyprland's own screen copy instead does not show here.
 
 import QtQuick
 import Quickshell.Services.Pipewire

@@ -1,32 +1,28 @@
-"""Talking to the running compositor.
+"""Talking to the running compositor, through hyprctl.
 
-Everything goes through hyprctl rather than the socket directly: it is one
-subprocess for a settings app that changes something twice a minute, and it
-keeps us out of the business of locating instance signatures.
-
-Note the dispatch form. With a Lua config Hyprland evaluates whatever follows
-`dispatch` as Lua, so the old `hyprctl dispatch dpms off` is a syntax error that
-fails silently. Anything this app sends is Lua.
+Hyprland evaluates whatever follows `dispatch` as Lua, so everything sent from
+here is Lua. The older `dispatch dpms off` form is an error that only shows in
+the reply.
 """
 
 import json
-import subprocess
+
+from . import proc
 
 
 class NotRunning(Exception):
-    """No compositor answered. The app still works; live preview does not."""
+    """No compositor answered. The app still works on the files it owns."""
+
+
+class ConfigError(RuntimeError):
+    """The files are written, but Hyprland found an error in its config."""
 
 
 def _run(args, *, check=True):
     try:
-        out = subprocess.run(
-            ["hyprctl", *args], capture_output=True, text=True, timeout=5
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        return proc.run(["hyprctl", *args], timeout=5, check=check)
+    except proc.Failed as exc:
         raise NotRunning(str(exc)) from exc
-    if check and out.returncode != 0:
-        raise NotRunning(out.stderr.strip() or "hyprctl failed")
-    return out.stdout
 
 
 def available() -> bool:
@@ -37,76 +33,57 @@ def available() -> bool:
         return False
 
 
-def query(*what):
-    """A -j query, parsed. `what` is e.g. ("monitors",) or ("monitors", "all")."""
-    return json.loads(_run([*what, "-j"]))
+def version() -> str:
+    return _run(["version"]).strip()
 
 
 def monitors():
-    """Connected outputs, each with the modes it advertises."""
-    # "all" includes outputs that are connected but currently disabled, which
-    # is the difference between a laptop with the lid shut showing one screen
-    # and showing none.
-    for args in (("monitors", "all"), ("monitors",)):
-        try:
-            return query(*args)
-        except (NotRunning, json.JSONDecodeError):
-            continue
-    return []
+    """Every connected output, disabled ones included, with its modes."""
+    try:
+        return json.loads(_run(["monitors", "all", "-j"]))
+    except (NotRunning, json.JSONDecodeError):
+        return []
 
 
 def eval_lua(expr: str) -> str:
-    """Evaluate Lua in the compositor. Used to preview a change instantly."""
+    """Evaluate Lua in the compositor and return the reply, errors included."""
     return _run(["repl", expr], check=False).strip()
 
 
-def _ok(args, what: str) -> str:
-    """Run a hyprctl command that answers "ok", and raise if it did not.
-
-    hyprctl can exit 0 with an error as its whole reply — a Lua dispatch that
-    fails to evaluate is the usual case — so the exit status alone would let
-    Apply say "Applied." over a change that never happened. An empty reply is
-    let through: it says nothing either way, and calling it a failure would
-    only be a guess. A non-zero exit is still NotRunning, which callers that
-    can do without a compositor catch; an error reply is a RuntimeError, as
-    every other failed apply step is, and the footer names it.
-    """
+def _ok(args, what: str):
+    """Run a command that answers "ok". hyprctl exits 0 on most errors, with
+    the error as its reply, so the exit status is not enough."""
     reply = _run(args).strip()
     if reply and reply != "ok":
         raise RuntimeError(f"{what}: {reply}")
-    return reply
 
 
-def reload() -> str:
-    return _ok(["reload"], "hyprctl reload")
+def reload():
+    """Reload the config. `reload` answers "ok" whatever is in it, so the
+    errors are asked for separately."""
+    _ok(["reload"], "hyprctl reload")
+    errors = " ".join(_run(["configerrors"]).split())
+    if errors:
+        raise ConfigError(f"Hyprland's config has an error: {errors}")
 
 
-def center_window(pid: int) -> str:
-    """Centre the floating window belonging to `pid` on its monitor.
+def set_cursor(theme: str, size: int):
+    _ok(["setcursor", theme, str(size)], "hyprctl setcursor")
 
-    rules.lua floats this app, which is what centring is for. Checked against
-    Hyprland 0.57: the dispatch answers "ok", and "No floating window found"
-    when the window is not floating, which is the user having tiled it and
-    nothing to report. Any other answer is reported by Apply.
-    """
+
+def center_window(pid: int):
+    """Centre this app's floating window on its monitor."""
     try:
-        return _ok(
-            ["dispatch", f'hl.dsp.window.center({{ window = "pid:{pid}" }})'],
-            "centring the window",
-        )
+        _ok(["dispatch", f'hl.dsp.window.center({{ window = "pid:{pid}" }})'],
+            "centring the window")
     except RuntimeError as exc:
-        if "No floating window found" in str(exc):
-            return ""
-        raise
+        # A window the user has tiled has nothing to centre.
+        if "No floating window found" not in str(exc):
+            raise
 
 
 def get_option(name: str):
-    """Read one config value from the running compositor.
-
-    hyprctl reports the type alongside the value, which is how we know whether
-    "false" means the boolean or the string. Returns None if the compositor is
-    not there or does not know the option.
-    """
+    """One config value, or None if there is no compositor or no such option."""
     try:
         data = json.loads(_run(["getoption", name, "-j"], check=False))
     except (NotRunning, json.JSONDecodeError):
@@ -118,11 +95,9 @@ def get_option(name: str):
 
 
 def has_touchpad() -> bool:
+    """Asked of udev, which Hyprland's input library goes by too. Names do not
+    say: a MacBook's trackpad is called "bcm5974"."""
     try:
-        devices = query("devices")
-    except (NotRunning, json.JSONDecodeError):
+        return "ID_INPUT_TOUCHPAD=1" in proc.run(["udevadm", "info", "--export-db"])
+    except proc.Failed:
         return False
-    return any(
-        "touchpad" in (m.get("name") or "").lower()
-        for m in devices.get("mice", [])
-    )

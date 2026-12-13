@@ -1,39 +1,19 @@
-"""Input — keyboard, mouse and touchpad.
+"""Input — the shortcut modifier, keyboard, mouse and touchpad.
 
-Current values come from the running compositor rather than from a file,
-because the compositor is the only thing that knows what actually took effect:
-input.lua is the default, keyboard.lua (which install.sh writes from the
-system's own keyboard setting) overrides its four kb_ keys, settings.lua
-overrides both, and a device rule can override that again.
-
-Writing goes the other way. Rather than edit input.lua, which is hand-written
-and full of comments, the page emits hypr/settings.lua — a generated module
-hyprland.lua loads last. hl.config sets one key and leaves its siblings alone,
-so overriding four settings does not disturb the twenty around them.
-
-The modifier at the top of the page is the exception to both halves of that.
-It is not an hl.config key, so the compositor cannot be asked for it and it
-cannot go in settings.lua — keybinds.lua binds with it, and that runs before
-settings.lua is loaded. It is read from and written to hypr/keys.lua instead.
-
-Picking Alt moves the secondary modifier to Control as well. Leaving it on
-Super would park thirteen binds on Command, which is the one key the host
-machine this setting exists for does not pass through.
+Values are read from the compositor, which knows what every module and
+keyboard.lua add up to, except those settings.lua already overrides: see
+readback.settings. Only what is changed here is written there.
 """
 
 from .. import generate, hypr, paths, readback
 from ..widgets import Page, Row, dropdown, switch
 
-# The key every shortcut starts with. Labelled with both names because the
-# keycap says one thing on a PC keyboard and another on a Mac one, and the
-# whole reason to change this is running on Mac hardware.
 MODIFIERS = [
     ("SUPER", "Super / Command"),
     ("ALT", "Alt / Option"),
 ]
 
-# xkb layouts worth putting in a menu. Anything else can go in input.lua by
-# hand, and this page will show it as the current value even so.
+# xkb layouts. Any other one in use is added to the menu.
 LAYOUTS = [
     ("us", "English (US)"),
     ("gb", "English (UK)"),
@@ -54,16 +34,13 @@ LAYOUTS = [
     ("jp", "Japanese"),
 ]
 
-# Hyprland's input:sensitivity, -1 to 1 and 0 for the hardware's own speed. Fine
-# steps near 0, where a small change is what someone is usually after.
+# Hyprland's input:sensitivity, where 0 is the hardware's own speed.
 SPEEDS = [-0.6, -0.4, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.4, 0.6, 0.8, 1.0]
 
 DELAYS = [200, 250, 300, 400, 500, 600, 750, 1000]
 RATES = [15, 20, 25, 30, 40, 50, 60, 75]
 
-# Caps Lock is the one xkb option people actually reach for. Only the caps:
-# entry of kb_options is this menu's; anything else there — a layout switch
-# key from the system setting, say — is kept as it is.
+# The caps: entry of kb_options. Any others there are kept.
 CAPS = [
     ("", "Caps Lock"),
     ("caps:escape", "Escape"),
@@ -75,9 +52,8 @@ CAPS = [
 def build(window):
     page = Page("Input", "Keyboard, mouse and touchpad.")
 
-    # Ahead of the compositor check deliberately. This one is read from a file
-    # rather than from hyprctl, and it is the setting someone whose modifier
-    # key never reaches the desktop most needs to be able to reach.
+    # Before the compositor check: this one is a file, and it is what someone
+    # whose modifier key never reaches the desktop needs.
     card = page.section("Shortcuts")
     card.add(Row("Primary modifier", _modifier_control(window),
                  "The key every shortcut starts with. Alt/Option is the one "
@@ -103,8 +79,8 @@ def build(window):
                  "How long a key waits before it starts repeating."))
     card.add(Row("Repeat rate", state.rate_control(),
                  "How fast it repeats once it starts."))
-    card.add(Row("Num Lock on at startup", state.switch_control(
-        "numlock_by_default", "input:numlock_by_default")))
+    card.add(Row("Num Lock on at startup",
+                 state.switch_control("numlock_by_default")))
 
     card = page.section("Mouse")
     card.add(Row("Pointer speed", state.speed_control(),
@@ -113,13 +89,13 @@ def build(window):
 
     if hypr.has_touchpad():
         card = page.section("Touchpad")
-        card.add(Row("Natural scrolling", state.switch_control(
-            "touchpad.natural_scroll", "input:touchpad:natural_scroll",
-        ), "Content follows your fingers, the way it does on a phone."))
-        card.add(Row("Tap to click", state.switch_control(
-            "touchpad.tap-to-click", "input:touchpad:tap-to-click")))
-        card.add(Row("Ignore the touchpad while typing", state.switch_control(
-            "touchpad.disable_while_typing", "input:touchpad:disable_while_typing")))
+        card.add(Row("Natural scrolling",
+                     state.switch_control("touchpad.natural_scroll"),
+                     "Content follows your fingers, the way it does on a phone."))
+        card.add(Row("Tap to click",
+                     state.switch_control("touchpad.tap_to_click")))
+        card.add(Row("Ignore the touchpad while typing",
+                     state.switch_control("touchpad.disable_while_typing")))
     else:
         page.note("No touchpad found, so those settings are not shown.")
 
@@ -133,159 +109,132 @@ def build(window):
 
 
 def _modifier_control(window):
-    """Dropdown for the primary modifier.
-
-    Its own control rather than another entry in _InputState: everything else
-    on this page is an hl.config key bound for settings.lua, and this is not a
-    Hyprland setting at all. It is a value keybinds.lua reads before it binds
-    anything, so it has its own generated file.
-    """
-    current = readback.modifier()
     codes = [code for code, _name in MODIFIERS]
-    names = [name for _code, name in MODIFIERS]
 
     def choose(index):
         chosen = codes[index]
-        # Putting the dropdown back where it started is not a pending change.
         if chosen == readback.modifier():
             window.unstage("modifier")
-            return
-        window.stage("modifier", lambda: _apply_modifier(chosen), "modifier key")
+        else:
+            window.stage("modifier", lambda: _apply_modifier(chosen), "modifier key")
 
-    return dropdown(names, selected=codes.index(current), on_change=choose)
+    return dropdown([name for _code, name in MODIFIERS],
+                    codes.index(readback.modifier()), choose)
 
 
 def _apply_modifier(chosen):
     generate.write(paths.KEYS_LUA, generate.keys_lua(chosen))
-    # A reload is enough, and that is worth knowing rather than assuming: it
-    # builds a fresh Lua state and re-requires every module, so the new
-    # keys.lua is read and all 132 binds are registered again. Checked on
-    # 0.56.2 — a global set through `hyprctl repl` does not survive a reload.
-    # If it had reused the state, require()'s cache would have made this
-    # change do nothing until the next login.
     try:
         hypr.reload()
     except hypr.NotRunning:
-        pass
+        pass  # read at the next login
 
 
 class _InputState:
-    """Tracks the values this page manages, keyed by their path in hl.config.
-
-    Every one of them is written on Apply, not just the changed ones, because
-    settings.lua is rewritten whole — a file that accumulated only the deltas
-    of one session would slowly stop describing anything.
-    """
+    """The values on this page, keyed by their path under `input`."""
 
     def __init__(self, window):
         self.window = window
-        self.values = {}
+        self.saved = readback.settings().get("input", {})
+        self.current = {}
+        self.changed = {}
+
+    def _read(self, key, default):
+        value = self.saved
+        for part in key.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        if value is None:
+            value = hypr.get_option("input:" + key.replace(".", ":"))
+        self.current[key] = default if value is None else value
+        return self.current[key]
 
     # ── controls ─────────────────────────────────────────────────────────────
     def layout_control(self):
-        current = hypr.get_option("input:kb_layout") or "us"
-        codes = [code for code, _name in LAYOUTS]
-        names = [name for _code, name in LAYOUTS]
-        if current not in codes:  # something hand-set; keep it visible
-            codes.insert(0, current)
-            names.insert(0, current)
-        self.values["kb_layout"] = current
-        # Written alongside the layout every time, because settings.lua is
-        # rewritten whole: a variant that keyboard.lua set for the system's
-        # layout ("dvorak" for "us") must not be left to ride along with a
-        # different one, and must not come back on a later Apply either.
-        variant = hypr.get_option("input:kb_variant") or ""
-        self.values["kb_variant"] = variant
+        current = self._read("kb_layout", "us") or "us"
+        variant = self._read("kb_variant", "")
+        options = _with_current(LAYOUTS, current)
 
         def choose(index):
-            # Back to the layout it started on gets its own variant back.
-            code = codes[index]
-            self.values["kb_variant"] = variant if code == current else ""
-            self._set("kb_layout", code)
+            # A variant belongs to its layout ("dvorak" to "us").
+            code = options[index][0]
+            self._set(kb_layout=code, kb_variant=variant if code == current else "")
 
-        return dropdown(names, selected=codes.index(current), on_change=choose)
+        return _menu(options, current, choose)
 
     def caps_control(self):
-        current = hypr.get_option("input:kb_options") or ""
-        others, caps = _split_caps(current)
-        codes = [code for code, _name in CAPS]
-        names = [name for _code, name in CAPS]
-        if caps not in codes:  # a caps: option the menu does not offer
-            codes.insert(0, caps)
-            names.insert(0, caps)
-        self.values["kb_options"] = current
-        return dropdown(
-            names,
-            selected=codes.index(caps),
-            on_change=lambda i: self._set(
-                "kb_options", ",".join(others + ([codes[i]] if codes[i] else []))
-            ),
-        )
+        others, caps = _split_caps(self._read("kb_options", ""))
+        options = _with_current(CAPS, caps)
+
+        def choose(index):
+            code = options[index][0]
+            self._set(kb_options=",".join(others + ([code] if code else [])))
+
+        return _menu(options, caps, choose)
 
     def delay_control(self):
-        return self._number_control(
-            "repeat_delay", "input:repeat_delay", DELAYS, 400, lambda v: f"{v} ms"
-        )
+        return self._number_control("repeat_delay", DELAYS, 400, lambda v: f"{v} ms")
 
     def rate_control(self):
-        return self._number_control(
-            "repeat_rate", "input:repeat_rate", RATES, 40, lambda v: f"{v} / second"
-        )
+        return self._number_control("repeat_rate", RATES, 40, lambda v: f"{v} / second")
 
     def speed_control(self):
-        current = hypr.get_option("input:sensitivity")
-        current = 0.0 if current is None else round(float(current), 2)
-        options = sorted(set(SPEEDS) | {current})   # a hand-set value stays visible
-
         def label(value):
-            return "Standard" if value == 0 else f"{value:+.1f}" if round(value, 1) == value else f"{value:+.2f}"
+            if value == 0:
+                return "Standard"
+            return f"{value:+.1f}" if round(value, 1) == value else f"{value:+.2f}"
 
-        self.values["sensitivity"] = current
-        return dropdown(
-            [label(v) for v in options],
-            selected=options.index(current),
-            on_change=lambda i: self._set("sensitivity", options[i]),
-        )
+        return self._number_control("sensitivity", SPEEDS, 0.0, label)
 
-    def _number_control(self, key, option, steps, default, label):
-        current = hypr.get_option(option)
-        current = default if current is None else int(current)
-        options = sorted(set(steps) | {current})
-        self.values[key] = current
-        return dropdown(
-            [label(v) for v in options],
-            selected=options.index(current),
-            on_change=lambda i: self._set(key, options[i]),
-        )
+    def _number_control(self, key, steps, default, label):
+        current = round(self._read(key, default), 2)
+        self.current[key] = current
+        options = sorted({*steps, current})
+        return dropdown([label(v) for v in options], options.index(current),
+                        lambda i: self._set(**{key: options[i]}))
 
-    def switch_control(self, key, option):
-        current = bool(hypr.get_option(option))
-        self.values[key] = current
-        return switch(current, on_change=lambda v: self._set(key, v))
+    def switch_control(self, key):
+        return switch(self._read(key, False), lambda on: self._set(**{key: on}))
 
     # ── staging ──────────────────────────────────────────────────────────────
-    def _set(self, key, value):
-        self.values[key] = value
-        self.window.stage("input", self.apply, "input settings")
+    def _set(self, **values):
+        for key, value in values.items():
+            if value == self.current[key]:
+                self.changed.pop(key, None)
+            else:
+                self.changed[key] = value
+        if self.changed:
+            self.window.stage("input", self._apply, "input settings", self._applied)
+        else:
+            self.window.unstage("input")
 
-    def apply(self):
-        # "touchpad.natural_scroll" -> nested under input.touchpad.
-        config = {"input": {}}
-        for key, value in self.values.items():
-            target = config["input"]
+    def _apply(self):
+        config = readback.settings()
+        for key, value in self.changed.items():
+            table = config.setdefault("input", {})
             *parents, leaf = key.split(".")
             for part in parents:
-                target = target.setdefault(part, {})
-            target[leaf] = value
+                table = table.setdefault(part, {})
+            table[leaf] = value
         generate.write(paths.SETTINGS_LUA, generate.settings_lua(config))
         hypr.reload()
 
+    def _applied(self):
+        self.current.update(self.changed)
+        self.changed.clear()
+
+
+def _with_current(options, code):
+    """`options`, led by the code in use if it is not one of them."""
+    return options if code in dict(options) else [(code, code), *options]
+
+
+def _menu(options, code, on_change):
+    return dropdown([name for _code, name in options],
+                    [c for c, _name in options].index(code), on_change)
+
 
 def _split_caps(options: str):
-    """"grp:alt_shift_toggle,caps:escape" -> (["grp:alt_shift_toggle"], "caps:escape").
-
-    The other options in order, and the caps: one ("" if there is none).
-    """
+    """"grp:alt_shift_toggle,caps:escape" -> (["grp:alt_shift_toggle"], "caps:escape")."""
     entries = [o.strip() for o in options.split(",") if o.strip()]
     caps = next((o for o in entries if o.startswith("caps:")), "")
     return [o for o in entries if not o.startswith("caps:")], caps

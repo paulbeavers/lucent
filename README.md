@@ -58,9 +58,12 @@ What differs from Arch:
   Hyprland's sessions by itself, so greetd is not installed. Pick
   **Hyprland (uwsm-managed)** from the session menu. `--login-manager`
   replaces GDM with greetd + tuigreet instead.
+- **It boots to a login screen.** Fedora Server and minimal installs start in
+  text mode. Where the script sets up greetd, it makes `graphical.target` the
+  default too.
 - **Nerd Fonts are downloaded.** Fedora does not package JetBrainsMono Nerd
-  Font or the Nerd Font symbols, so they come from the upstream release into
-  `/usr/local/share/fonts/nerd-fonts`.
+  Font or the Nerd Font symbols, so they come from a pinned upstream release,
+  checked against its checksums, into `/usr/local/share/fonts/nerd-fonts`.
 - **No full system upgrade.** Arch runs `pacman -Syu` before installing
   anything, because it does not support partial upgrades. Fedora does, so the
   script only runs `dnf install`.
@@ -141,7 +144,7 @@ What differs from Arch:
   later reads it to decide whether to take the alias back.
 - **Nerd Fonts are downloaded**, exactly as on Fedora: Ubuntu packages
   JetBrains Mono but not the Nerd Font patched build or the symbols, so they
-  come from the upstream release into `/usr/local/share/fonts/nerd-fonts`.
+  come from the same pinned release into `/usr/local/share/fonts/nerd-fonts`.
 - **No full system upgrade**, for the same reason as Fedora: apt supports
   partial upgrades, so the script only runs `apt-get install`.
 - **NVIDIA is left to `ubuntu-drivers`.** Ubuntu packages several driver
@@ -201,8 +204,10 @@ It compares file by file, so:
   idle timeouts in `hypridle.conf`, which is installed only when it is missing
 - root is only asked for when something needs it: an unchanged settings app,
   dconf default or lid setting is left alone
-- `gpu.lua` carries no timestamp on purpose: its content is a pure function of
-  the detected hardware, so it is rewritten only when the GPU actually changes
+- `gpu.lua` and `keyboard.lua` follow the graphics card and the system's
+  keyboard setting, until you edit one: the checksum in its header then no
+  longer matches, and a run leaves it alone. Delete it to have it generated
+  again
 
 Use `--dry-run` to see what would change without writing anything.
 
@@ -218,7 +223,7 @@ Use `--dry-run` to see what would change without writing anything.
 | `--aur` | Arch only. Also build `paru`, an AUR helper (off by default) |
 | `--gaming` | Also install Steam, gamemode, mangohud; on Arch, multilib and 32-bit drivers too; on Ubuntu, multiverse and i386 |
 | `--no-bluetooth` | Skip `bluez` / `blueman` |
-| `--login-manager` | Install our login manager (SDDM on Arch, greetd on Fedora and Ubuntu) even if another one (GDM) is enabled, disabling it. `--greetd` is the old name |
+| `--login-manager` | Install our login manager (SDDM on Arch, greetd on Fedora and Ubuntu) even if another one (GDM) is enabled, or the same one with a configuration of your own, which is otherwise kept. `--greetd` is the old name |
 | `--no-login-manager` | No login manager — start Hyprland from a TTY. `--no-greetd` is the old name |
 
 ## Graphics drivers
@@ -230,7 +235,9 @@ The script reads the PCI vendor ID from `/sys/class/drm/card*/device/vendor`
 | --- | --- | --- |
 | AMD | `vulkan-radeon` | `lib32-vulkan-radeon` |
 | Intel | `vulkan-intel`, `intel-media-driver` | `lib32-vulkan-intel` |
-| NVIDIA | `nvidia-open-dkms`, `nvidia-utils`, `egl-wayland`, `libva-nvidia-driver`, kernel headers | `lib32-nvidia-utils` |
+| Intel before Broadwell (2014), Cherry Trail, Braswell | `vulkan-intel`, `libva-intel-driver` | `lib32-vulkan-intel` |
+| NVIDIA, Turing and newer | `nvidia-open-dkms`, `nvidia-utils`, `egl-wayland`, `libva-nvidia-driver`, kernel headers | `lib32-nvidia-utils` |
+| NVIDIA, older | nothing: nouveau and Mesa | — |
 | VM | `vulkan-virtio`, `vulkan-swrast` | — |
 | Unknown | `vulkan-swrast` (software) | — |
 
@@ -245,15 +252,16 @@ Hybrid systems (Intel iGPU + NVIDIA dGPU) get both, plus a note in
 `gpu.lua` about `AQ_DRM_DEVICES` for choosing the render GPU.
 
 The matching environment variables are written to a generated
-`~/.config/hypr/gpu.lua` — `AMD_VULKAN_ICD`/`radeonsi` for AMD, `iHD` for
-Intel, `__GLX_VENDOR_LIBRARY_NAME`/`NVD_BACKEND` for NVIDIA. Nothing
+`~/.config/hypr/gpu.lua` — `AMD_VULKAN_ICD`/`radeonsi` for AMD, `iHD` or
+`i965` for Intel, `__GLX_VENDOR_LIBRARY_NAME`/`NVD_BACKEND` for NVIDIA. Nothing
 vendor-specific is hardcoded in the shipped configs.
 
-> **NVIDIA caveat:** `nvidia-open-dkms` covers Turing and newer (RTX 20xx /
-> GTX 16xx up). Driver 590 dropped Maxwell and Pascal, so GTX 9xx/10xx need
-> `nvidia-580xx-dkms` from the AUR — the script detects NVIDIA and prints
-> this rather than guessing. Early KMS is deliberately *not* configured
-> automatically, since it can break resume-from-hibernation.
+> **NVIDIA caveat:** Arch's driver runs Turing and newer (RTX 20xx / GTX 16xx
+> up), and installing it turns nouveau off. So a machine with any older NVIDIA
+> card stays on nouveau, and the script names the AUR packages that have
+> NVIDIA's legacy drivers. An NVIDIA driver you installed yourself is left
+> alone. Early KMS is deliberately *not* configured automatically, since it can
+> break resume-from-hibernation.
 
 ## In a virtual machine
 
@@ -336,6 +344,10 @@ generated, never shipped:
   colors.lua       written by scripts/theme.sh from the active palette
   opacity.lua      window opacity: written by lucent-config's Look page
   settings.lua     written by lucent-config; loaded last, so it wins
+
+install.sh         the options, and the order things happen in
+lib/               the steps it runs, and each distribution's package lists
+tests/run          the tests; none of them changes this machine
 ```
 
 Hyprland reloads on save — no restart needed. Check a change with
@@ -432,6 +444,8 @@ keymap keeps one shape.
 - **Config syntax targets Hyprland 0.56+.** The window-rule syntax changed in
   0.56 (`windowrulev2` is now a hard error) and gestures changed in 0.51.
   `rules.lua` and `input.lua` use the current forms.
+- **Displays start in their own preferred mode.** Some monitors prefer 60Hz and
+  can do more: lucent-config's Displays page picks another mode.
 - **Default scale is 4/3** (`DEFAULT_SCALE` at the top of `install.sh`). A scale
   is only applied where `RESOLUTION / SCALE` is a whole number, which Hyprland
   requires; on a display it does not divide (1366x768, 1600x900) the script

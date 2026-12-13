@@ -2,11 +2,9 @@
  * GTK3 CSS. wofi exposes: #window #outer-box #input #scroll #inner-box
  * #entry #text #img, plus :selected on #entry.
  *
- * wofi hands GTK this file as a string rather than a path, so GTK cannot tell
- * where it lives and resolves a relative @import against whatever directory
- * the launcher was started from. The palette is therefore written straight in
- * below, between the markers, by hypr/scripts/theme.sh — SUPER+SHIFT+T
- * switches it. Anything between those two lines is overwritten.
+ * theme.sh writes the palette between the markers below. It cannot be an
+ * @import: wofi hands GTK this file as a string, so a relative path would be
+ * resolved against whatever directory the launcher was started from.
  */
 
 /* theme colours begin */

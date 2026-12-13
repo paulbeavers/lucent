@@ -1,19 +1,16 @@
 pragma Singleton
 
-// The dock's model: one entry per app, not per window — the pinned apps
-// first, then anything else open, in the order first seen.
+// The dock's model: one entry per app, not per window — the pinned apps first,
+// then anything else open, in the order first seen.
 //
-// Pins are ~/.config/lucent/dock-pinned, one desktop file ID per line. With
-// no file the defaults below are shown; the file is written the first time a
-// pin changes.
+// Pins are ~/.config/lucent/dock-pinned, one desktop file ID per line, written
+// the first time a pin changes. Until then the defaults below are shown.
 //
-// An app's minimized windows (Hypr.minimized) count as its windows for being
-// listed and for its dots, but are kept apart: focusing one would open the
-// special workspace it waits on, so it is brought back instead.
+// Minimized windows are kept apart from an app's others: focusing one would open
+// the special workspace it waits on, so it is brought back instead.
 //
-// An app launched from the dock is `launching` until it has a window more
-// than it had, or for ten seconds, whichever is first; the icon pulses
-// meanwhile, so a slow start does not read as a missed click.
+// An app launched from the dock is `launching`, and its icon pulses, until it has
+// a window more than it had, or for ten seconds.
 
 import QtQuick
 import Quickshell
@@ -50,18 +47,14 @@ Singleton {
 
     Connections {
         target: Hypr
-        function onClientsChanged() { apps.rebuild(); }
+        function onRefreshed() { apps.rebuild(); }
         function onActiveAddressChanged() { apps.rebuild(); }
+        function onUrgentChanged() { apps.rebuild(); }
     }
 
     Connections {
         target: DesktopEntries
         function onApplicationsChanged() { apps.rebuild(); }
-    }
-
-    Connections {
-        target: Hypr
-        function onMinimizedChanged() { apps.rebuild(); }
     }
 
     Timer {
@@ -133,7 +126,6 @@ Singleton {
         for (const w of Hypr.minimized)
             add(w, "minimized");
 
-        // A launch is over once its app has a window more than it had.
         let settled = false;
         const still = {};
         for (const k in launching) {
@@ -164,15 +156,13 @@ Singleton {
             allWindows: a.windows,
             minimized: a.minimized,
             active: windows.some(w => w.address === Hypr.activeAddress),
-            urgent: windows.some(w => w.urgent),
+            urgent: windows.some(w => Hypr.urgent[w.address]),
             pinned: pinned.indexOf(a.key) >= 0,
             launching: launching[a.key] !== undefined
         };
     }
 
-    // The dock for one workspace (Settings.scopeWorkspace): each app's windows
-    // there, and only the apps that have some, are pinned, or have a window
-    // minimized.
+    // The dock for one workspace (Settings.scopeWorkspace).
     function forWorkspace(all, workspaceId) {
         const out = [];
         for (const a of all) {
@@ -189,7 +179,6 @@ Singleton {
         rebuild();
     }
 
-    // Anything the shell starts gets GTK_THEME as it is now (Theme.gtkTheme).
     function run(command, workingDirectory) {
         Quickshell.execDetached({
             command: command,
@@ -242,9 +231,8 @@ Singleton {
         }
     }
 
-    // A drag in the dock: `key` to position `index` among the pinned apps the
-    // dock shows (`shown`, in order). Pins the dock is not showing, because
-    // their desktop file is gone, keep their place at the end.
+    // Puts `key` at `index` among the pins the dock shows (`shown`, in order). A
+    // pin it does not show, its desktop file gone, goes to the end.
     function pinAt(key, index, shown) {
         const visible = shown.filter(k => k !== key);
         index = Math.max(0, Math.min(index, visible.length));

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The starch mark: a mountain, since starch is Arch and Arch's is a mountain —
-# but two open strokes rather than a filled triangle, so it is plainly its own
-# mark and not Arch's badge worn by something that is not Arch upstream.
+# The starch mark: a mountain like Arch's, but two open strokes rather than a
+# filled triangle, so it cannot be taken for Arch's own. A copy of
+# starch/splash/mark.sh; change the two together.
 set -euo pipefail
 S=1200
 W=96
@@ -17,9 +17,8 @@ magick -size ${S}x${S} xc:black -stroke white -fill none -strokewidth $W \
   -draw "stroke-linecap round stroke-linejoin round path 'M 405,880 L 600,590 L 795,880'" \
   -colorspace gray mask.png
 
-# CopyOpacity puts the mask's intensity into the gradient's alpha. Note the
-# absence of -alpha off, which would apply to both images and leave the mask
-# itself as the result — greyscale, which is what happened the first time.
+# CopyOpacity puts the mask's intensity into the gradient's alpha. Do not add
+# -alpha off: it applies to both images and leaves the mask as the result.
 magick grad.png mask.png -compose CopyOpacity -composite \
   -trim +repage "PNG32:$OUT"
 
