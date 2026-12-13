@@ -36,7 +36,7 @@ def build(window):
     page = Page("About", "What this is, and what it writes.")
 
     card = page.section("Versions")
-    card.add(Row("lucent-config", _value(__version__)))
+    card.add(Row("lucent", _value(__version__)))
     card.add(Row("Hyprland", _value(_hyprland_version())))
     # The bar and the dock are Quickshell, which install.sh requires.
     card.add(Row("Quickshell", _value(_version("qs"))))

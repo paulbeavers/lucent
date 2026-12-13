@@ -768,6 +768,16 @@ Still open, as of 2026-10-18:
   stops following the host window if it is resized, and once wrote
   `1600x1200@60.32`, a rate that mode does not have. Not looked into.
 
+## Releases
+
+Handled as in starch, whose CLAUDE.md ("Publishing") has the whole procedure.
+`RELEASE` holds the release `main` is working towards, and lucent-config's
+About page shows it. It moves together with starch's: `build.sh` there stops
+when the two differ. A published release is tagged in both repos without the
+century (`26.12` for `2026.12`), and is patched on a branch cut from that tag
+(`2026-12`, with `2026.12.1` in `RELEASE`). The post-commit hook leaves such a
+branch alone, so starch's is bumped by hand.
+
 ## Install the hooks on a fresh clone
 
 `.git/hooks` is not tracked, so a clone has none — and starch's CLAUDE.md says
