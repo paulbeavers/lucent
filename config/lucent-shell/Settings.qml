@@ -33,6 +33,9 @@ Singleton {
 
     property bool dockHidden: Quickshell.env("LUCENT_DOCK_HIDDEN") === "1"
     property bool idleInhibited: false
+    // The system overview (SystemWindow): mod + A, and a click on the bar's
+    // CPU or memory.
+    property bool systemOpen: false
 
     // The top bar's islands and the panel strip. 58 holds the dock's 48px
     // buttons with 5px to spare either side (DockRow).

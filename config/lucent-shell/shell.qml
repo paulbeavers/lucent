@@ -17,7 +17,8 @@
 //
 //     qs -p ~/.config/lucent-shell ipc call overview toggle|open|close
 //
-// And the system overview (SystemWindow), on mod + A:
+// And the system overview (SystemWindow), on mod + A or a click on the bar's CPU
+// or memory:
 //
 //     qs -p ~/.config/lucent-shell ipc call system toggle|open|close
 //
@@ -33,9 +34,11 @@ ShellRoot {
     id: root
 
     property bool overviewOpen: false
-    property bool systemOpen: false
-    onOverviewOpenChanged: if (overviewOpen) systemOpen = false
-    onSystemOpenChanged: if (systemOpen) overviewOpen = false
+    onOverviewOpenChanged: if (overviewOpen) Settings.systemOpen = false
+    Connections {
+        target: Settings
+        function onSystemOpenChanged() { if (Settings.systemOpen) root.overviewOpen = false; }
+    }
 
     Variants {
         model: Settings.panelMode ? Quickshell.screens : []
@@ -76,16 +79,16 @@ ShellRoot {
         delegate: SystemWindow {
             required property var modelData
             screen: modelData
-            open: root.systemOpen
-            onCloseRequested: root.systemOpen = false
+            open: Settings.systemOpen
+            onCloseRequested: Settings.systemOpen = false
         }
     }
 
     IpcHandler {
         target: "system"
-        function toggle(): void { root.systemOpen = !root.systemOpen; }
-        function open(): void { root.systemOpen = true; }
-        function close(): void { root.systemOpen = false; }
+        function toggle(): void { Settings.systemOpen = !Settings.systemOpen; }
+        function open(): void { Settings.systemOpen = true; }
+        function close(): void { Settings.systemOpen = false; }
     }
 
     IpcHandler {

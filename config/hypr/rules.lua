@@ -118,7 +118,7 @@ hl.window_rule({
 })
 
 -- ── helper terminals ────────────────────────────────────────────────────────
--- The bar's cpu and memory modules open btop with this class.
+-- For a terminal opened as a floating helper: terminal.sh --class floating-term.
 hl.window_rule({
     name  = "floating-term",
     match = { class = "^(floating-term)$" },
