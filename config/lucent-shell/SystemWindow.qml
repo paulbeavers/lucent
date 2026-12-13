@@ -3,7 +3,8 @@
 // the focused monitor, over the dimmed desktop, like the workspace overview.
 // Escape, mod + A again, or a click outside the card closes it.
 //
-// Below the graphs, the busiest processes, as top lists them.
+// Below the graphs, the busiest processes, as top lists them. Below the facts,
+// Health: what needs attention, from scripts/health.sh.
 //
 // The facts are fastfetch's own, from `fastfetch --format json`, read each
 // time it opens (it takes some tens of milliseconds). The graphs are /proc:
@@ -48,6 +49,7 @@ PanelWindow {
     onVisibleChanged: {
         if (visible) {
             if (!ffProc.running) ffProc.running = true;
+            updatesTried = false;
             keys.forceActiveFocus();
         }
     }
@@ -270,6 +272,11 @@ PanelWindow {
         return (d ? d + "d " : "") + (d || h ? h + "h " : "") + m + "m";
     }
 
+    // A short screen, such as a 13" MacBook's at scale 2, has no room for every
+    // fact above Health, so the least useful ones, memory (which
+    // has its own card) and the palette go.
+    readonly property bool compact: card.height < 800
+
     // fastfetch's results, as the lines it would print.
     readonly property var rows: {
         const f = ff, r = [];
@@ -288,13 +295,13 @@ PanelWindow {
             + (d.scaled && d.scaled.width !== d.output.width ? "  (as " + d.scaled.width + "x" + d.scaled.height + ")" : "")).join(", "));
         if (f.WM) add("\uf2d2", "mauve", "WM", f.WM.prettyName + " " + (f.WM.version || "") + " (" + f.WM.protocolName + ")");
         if (f.Theme) add("\uf1fc", "pink", "Theme", f.Theme.theme2 || f.Theme.theme1);
-        if (f.Icons) add("\uf03e", "pink", "Icons", f.Icons.icons2 || f.Icons.icons1);
-        if (f.Font) add("\uf031", "lavender", "Font", f.Font.display);
-        if (f.Cursor) add("\uf245", "lavender", "Cursor", f.Cursor.theme + (f.Cursor.size ? " (" + f.Cursor.size + "px)" : ""));
+        if (f.Icons && !compact) add("\uf03e", "pink", "Icons", f.Icons.icons2 || f.Icons.icons1);
+        if (f.Font && !compact) add("\uf031", "lavender", "Font", f.Font.display);
+        if (f.Cursor && !compact) add("\uf245", "lavender", "Cursor", f.Cursor.theme + (f.Cursor.size ? " (" + f.Cursor.size + "px)" : ""));
         if (f.CPU) add("\uf4bc", "peach", "CPU", f.CPU.cpu + "  (" + f.CPU.cores.logical + ")"
                        + (f.CPU.frequency && f.CPU.frequency.max ? " @ " + (f.CPU.frequency.max / 1000).toFixed(2) + " GHz" : ""));
         if (f.GPU) add("\uf2db", "red", "GPU", f.GPU.map(g => (g.vendor ? g.vendor + " " : "") + g.name).join(", "));
-        if (f.Memory) add("\uefc5", "mauve", "Memory", gib(f.Memory.used) + " / " + gib(f.Memory.total));
+        if (f.Memory && !compact) add("\uefc5", "mauve", "Memory", gib(f.Memory.used) + " / " + gib(f.Memory.total));
         if (f.LocalIp) add("\uf0ac", "blue", "Local IP", f.LocalIp.map(i => i.ipv4 + " (" + i.name + ")").join(", "));
         if (f.Battery && f.Battery.length) add("\uf240", "green", "Battery", f.Battery.map(b => Math.round(b.capacity) + "% " + (b.status || "")).join(", "));
         return r;
@@ -312,6 +319,47 @@ PanelWindow {
         if (/fedora/.test(ids)) return "\uf30a";
         if (/ubuntu|debian/.test(ids)) return "\uf31b";
         return "\uf17c";
+    }
+
+    // ── health ───────────────────────────────────────────────────────────────
+    // scripts/health.sh, every 10s while the overview is open: quick and
+    // local. The update count needs the network, so it is fetched apart, when
+    // the script calls it stale, and at most once each time this opens: offline
+    // it would otherwise be tried every 10s.
+    property var health: []          // { level, label, detail }
+    property bool healthKnown: false
+    property bool updatesTried: false
+    readonly property int problems: health.filter(h => h.level !== "note").length
+
+    function parseHealth(text) {
+        const lines = text.split("\n").filter(l => l !== "");
+        healthKnown = lines[lines.length - 1] === "end";
+        health = lines.map(l => l.split("\t")).filter(f => f.length === 3)
+                      .map(f => ({ level: f[0], label: f[1], detail: f[2] }));
+        if (lines.indexOf("stale") >= 0 && !updatesTried) {
+            updatesTried = true;
+            updatesProc.running = true;
+        }
+    }
+
+    Process {
+        id: healthProc
+        command: ["sh", Quickshell.shellPath("scripts/health.sh")]
+        stdout: StdioCollector { onStreamFinished: win.parseHealth(text) }
+    }
+
+    Process {
+        id: updatesProc
+        command: ["sh", Quickshell.shellPath("scripts/health.sh"), "updates"]
+        onExited: healthProc.running = true
+    }
+
+    Timer {
+        interval: 10000
+        running: win.visible
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: if (!healthProc.running) healthProc.running = true
     }
 
     // ── drawing ──────────────────────────────────────────────────────────────
@@ -506,54 +554,116 @@ PanelWindow {
                         color: Theme.c("surface0")
                     }
 
-                    Repeater {
-                        model: win.rows
-                        delegate: RowLayout {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            spacing: 12
-                            Text {
-                                text: modelData.icon
-                                color: Theme.c(modelData.color)
-                                font.family: Theme.font
-                                font.pixelSize: 16
-                                Layout.preferredWidth: 22
-                                horizontalAlignment: Text.AlignHCenter
+                    // What does not fit is clipped, so Health always shows.
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+
+                        ColumnLayout {
+                            width: parent.width
+                            spacing: 6
+
+                            Repeater {
+                                model: win.rows
+                                delegate: RowLayout {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    spacing: 12
+                                    Text {
+                                        text: modelData.icon
+                                        color: Theme.c(modelData.color)
+                                        font.family: Theme.font
+                                        font.pixelSize: 16
+                                        Layout.preferredWidth: 22
+                                        horizontalAlignment: Text.AlignHCenter
+                                    }
+                                    Text {
+                                        text: modelData.label
+                                        color: Theme.c(modelData.color)
+                                        font.family: Theme.font
+                                        font.pixelSize: 15
+                                        font.bold: true
+                                        Layout.preferredWidth: 86
+                                    }
+                                    Text {
+                                        text: modelData.value
+                                        color: Theme.c("text")
+                                        font.family: Theme.font
+                                        font.pixelSize: 15
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                }
                             }
-                            Text {
-                                text: modelData.label
-                                color: Theme.c(modelData.color)
-                                font.family: Theme.font
-                                font.pixelSize: 15
-                                font.bold: true
-                                Layout.preferredWidth: 86
-                            }
-                            Text {
-                                text: modelData.value
-                                color: Theme.c("text")
-                                font.family: Theme.font
-                                font.pixelSize: 15
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
+
+                            // The palette, as fastfetch ends with.
+                            Row {
+                                visible: !win.compact
+                                Layout.topMargin: 14
+                                spacing: 6
+                                Repeater {
+                                    model: ["red", "peach", "yellow", "green", "teal", "sapphire", "blue", "mauve", "pink", "text"]
+                                    delegate: Rectangle {
+                                        required property string modelData
+                                        width: 28; height: 16; radius: 4
+                                        color: Theme.c(modelData)
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // The palette, as fastfetch ends with.
-                    Row {
-                        Layout.topMargin: 14
-                        spacing: 6
+                    Section {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 8
+                        title: "Health"
+                        icon: "\uf21e"
+                        accent: !win.healthKnown ? Theme.c("subtext")
+                              : win.problems ? Theme.c("yellow") : Theme.c("green")
+                        figure: !win.healthKnown ? "" : win.problems ? win.problems + " to look at" : "All good"
+
                         Repeater {
-                            model: ["red", "peach", "yellow", "green", "teal", "sapphire", "blue", "mauve", "pink", "text"]
-                            delegate: Rectangle {
-                                required property string modelData
-                                width: 28; height: 16; radius: 4
-                                color: Theme.c(modelData)
+                            model: win.health
+                            delegate: RowLayout {
+                                id: hrow
+                                required property var modelData
+                                readonly property color tint: modelData.level === "bad" ? Theme.c("red")
+                                    : modelData.level === "warn" ? Theme.c("yellow") : Theme.c("subtext")
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Text {
+                                    text: hrow.modelData.level === "note" ? "\uf05a" : "\uf071"
+                                    color: hrow.tint
+                                    font.family: Theme.font
+                                    font.pixelSize: 13
+                                    Layout.preferredWidth: 18
+                                    Layout.alignment: Qt.AlignTop
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                                Text {
+                                    text: hrow.modelData.label
+                                    color: hrow.tint
+                                    font.family: Theme.font
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                    Layout.preferredWidth: 66
+                                    Layout.alignment: Qt.AlignTop
+                                }
+                                Text {
+                                    text: hrow.modelData.label === "Updates" && updatesProc.running
+                                          ? "checking\u2026" : hrow.modelData.detail
+                                    color: Theme.c("text")
+                                    font.family: Theme.font
+                                    font.pixelSize: 13
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 2
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
                             }
                         }
                     }
-
-                    Item { Layout.fillHeight: true }
                 }
 
                 // ── graphs ───────────────────────────────────────────────
