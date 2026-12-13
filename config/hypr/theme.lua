@@ -28,6 +28,14 @@ local function palette()
 end
 
 local c = palette()
+
+-- The window opacity chosen in lucent-config, { active = 0.9, inactive = 0.8 }.
+-- opacity.lua is generated and does not exist until it has been changed there,
+-- so a missing file is the ordinary case and means the values below.
+-- rules.lua reads it too: see its transparency section.
+local has_opacity, opacity = pcall(require, "opacity")
+if not has_opacity or type(opacity) ~= "table" then opacity = {} end
+
 -- The inactive window border: a theme's optional `border`, else surface0.
 -- colors.lua written before the key existed has none.
 local border = c.border or c.surface0
@@ -61,9 +69,9 @@ hl.config({
         rounding       = 10,
         rounding_power = 2.0,
 
-        active_opacity   = 1.0,
+        active_opacity   = opacity.active or 1.0,
         -- Opaque under a light theme: see rules.lua's transparency section.
-        inactive_opacity = c.mode == "light" and 1.0 or 0.96,
+        inactive_opacity = opacity.inactive or (c.mode == "light" and 1.0 or 0.96),
 
         -- Lighter on a light theme. Black at two thirds is all but invisible
         -- against a dark scheme and a heavy smudge against a light one, so a

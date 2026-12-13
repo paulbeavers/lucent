@@ -108,6 +108,26 @@ def switch(active=False, on_change=None):
     return widget
 
 
+def percent_slider(value, lowest=0, on_change=None):
+    """A slider over whole percentages; `on_change` gets the new integer."""
+    widget = Gtk.Scale.new_with_range(
+        Gtk.Orientation.HORIZONTAL, min(lowest, value), 100, 1)
+    widget.add_css_class("sc-slider")
+    widget.set_size_request(220, -1)
+    widget.set_draw_value(True)
+    widget.set_value_pos(Gtk.PositionType.RIGHT)
+    widget.set_format_value_func(lambda _w, v: f"{round(v)}%")
+    widget.set_value(value)
+    # A slider takes the wheel, so scrolling the page with the pointer over
+    # one would change the setting instead.
+    for controller in list(widget.observe_controllers()):
+        if isinstance(controller, Gtk.EventControllerScroll):
+            widget.remove_controller(controller)
+    if on_change:
+        widget.connect("value-changed", lambda w: on_change(round(w.get_value())))
+    return widget
+
+
 def button(text, *, accent=False, on_click=None):
     widget = Gtk.Button(label=text)
     if accent:

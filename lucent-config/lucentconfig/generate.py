@@ -214,6 +214,25 @@ Delete this file to go back to SUPER leading.
     return body + 'return { mod = "%s" }\n' % primary
 
 
+# ── window opacity ───────────────────────────────────────────────────────────
+
+
+def opacity_lua(active: float, inactive: float) -> str:
+    """The two opacities theme.lua uses in place of its own.
+
+    Its being there also tells rules.lua to drop the terminal's and file
+    manager's own transparency, which is why it is not part of settings.lua.
+    """
+    body = _header(
+        "How solid windows are, from 0 to 1.",
+        """
+theme.lua and rules.lua read this. It applies under every theme. Delete it to
+go back to the theme's own transparency.
+        """,
+    )
+    return body + "return { active = %.2f, inactive = %.2f }\n" % (active, inactive)
+
+
 # ── the Lua override module ──────────────────────────────────────────────────
 
 

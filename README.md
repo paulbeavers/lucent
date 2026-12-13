@@ -334,6 +334,7 @@ generated, never shipped:
   keys.lua         the modifier: written by lucent-config, or at install time
                    in a VM on a Mac
   colors.lua       written by scripts/theme.sh from the active palette
+  opacity.lua      window opacity: written by lucent-config's Look page
   settings.lua     written by lucent-config; loaded last, so it wins
 ```
 
@@ -531,10 +532,12 @@ keymap keeps one shape.
   launcher. It also opens on its welcome page at first login, and that page
   has a switch to stop it doing so. It covers display scale, resolution and
   refresh; the idle timeouts and the lid; keyboard, mouse speed, touchpad and
-  the modifier key; floating every window; theme, wallpaper, cursor and font;
+  the modifier key; floating every window; theme, wallpaper, window opacity,
+  cursor and font;
   and the dock. Two
   things worth knowing about it. It never edits a hand-written config: it owns
-  `monitors.lua`, `hypridle.conf`, `settings.lua` and `keys.lua` outright and
+  `monitors.lua`, `hypridle.conf`, `settings.lua`, `keys.lua` and
+  `opacity.lua` outright and
   rewrites them whole, keeping the previous version as `.bak`, and
   `settings.lua` is loaded last by `hyprland.lua` so it overrides `input.lua`
   without either file having to know about the other — delete it to go back to

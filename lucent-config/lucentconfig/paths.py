@@ -31,6 +31,10 @@ SETTINGS_LUA = HYPR / "settings.lua"
 # so a value arriving in settings.lua would arrive after everything is bound.
 KEYS_LUA = HYPR / "keys.lua"
 
+# Window opacity. Also its own file: rules.lua has to know it was chosen before
+# settings.lua loads, and the Input page rewrites settings.lua whole.
+OPACITY_LUA = HYPR / "opacity.lua"
+
 # The app's own record of choices, and only of those that cannot be read back
 # from the system — today just "show this at login", a preference about the app
 # itself that no other file has an opinion on. Not a cache of the other

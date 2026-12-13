@@ -9,11 +9,15 @@ one code path and it is the one that already worked.
 
 import subprocess
 
-from .. import paths, readback
-from ..widgets import Page, Row, button, dropdown
+from .. import generate, hypr, paths, readback
+from ..widgets import Page, Row, button, dropdown, percent_slider
 
 CURSOR_SIZES = [16, 20, 24, 32, 40, 48, 64]
 FONT_SIZES = [9, 10, 11, 12, 13, 14, 16]
+
+# The least the sliders offer. Below this a window is hard to find, this one
+# included, so there would be no easy way back.
+LOWEST_OPACITY = 30
 
 
 class _Failed:
@@ -83,6 +87,21 @@ def build(window):
                  f"Opens the same picker as {readback.modifier()}+W."))
     card.add(Row("Random", button("Surprise me", on_click=state.random_wallpaper)))
 
+    if state.read_opacity():
+        card = page.section("Window opacity")
+        card.add(Row("Active window", state.opacity_control("active"),
+                     "The window you are working in. 100% is solid."))
+        card.add(Row("Inactive windows", state.opacity_control("inactive"),
+                     "Every other window."))
+        card.add(Row("Use the theme's own",
+                     button("Reset", on_click=state.reset_opacity),
+                     "Goes back to what the theme sets, where the terminal and "
+                     "the file manager have values of their own."))
+        page.note("What you choose here is kept when the theme changes and "
+                  "when lucent is updated. Videos and images are always solid.")
+    else:
+        page.note("No compositor answered, so window opacity is not shown.")
+
     card = page.section("Size")
     card.add(Row("Cursor size", state.cursor_control(),
                  "Sets the size GTK applications use. The desktop's own "
@@ -107,6 +126,10 @@ class _LookState:
         self.theme = None
         self.cursor = None
         self.font_size = None
+        self.opacity = {}           # what the compositor is using, in percent
+        self.opacity_touched = {}   # what has been moved and not applied
+        self.opacity_sliders = {}
+        self.syncing = False
 
     # ── theme ────────────────────────────────────────────────────────────────
     def theme_control(self, themes):
@@ -128,6 +151,70 @@ class _LookState:
         out = _run([str(paths.THEME_SH), "--set", self.theme])
         if out.returncode != 0:
             raise RuntimeError(out.stderr.strip() or "theme.sh failed")
+        # Light and dark themes have different opacities of their own.
+        self._sync_opacity()
+
+    # ── opacity ──────────────────────────────────────────────────────────────
+    def read_opacity(self):
+        """Ask the compositor, which knows the theme's values as well as ours."""
+        for which in ("active", "inactive"):
+            value = hypr.get_option(f"decoration:{which}_opacity")
+            if value is None:
+                return False
+            self.opacity[which] = round(float(value) * 100)
+        return True
+
+    def opacity_control(self, which):
+        slider = percent_slider(
+            self.opacity[which], LOWEST_OPACITY,
+            on_change=lambda v: self._set_opacity(which, v),
+        )
+        self.opacity_sliders[which] = slider
+        return slider
+
+    def _set_opacity(self, which, percent):
+        if self.syncing:
+            return
+        self.opacity_touched[which] = percent
+        self.window.stage("look:opacity", self._apply_opacity, "window opacity")
+
+    def _apply_opacity(self):
+        # Read again for the slider that was not moved: the theme may have
+        # changed since the page was drawn.
+        if not self.read_opacity():
+            raise RuntimeError("no compositor answered")
+        chosen = {**self.opacity, **self.opacity_touched}
+        generate.write(paths.OPACITY_LUA, generate.opacity_lua(
+            chosen["active"] / 100, chosen["inactive"] / 100))
+        self.opacity_touched.clear()
+        hypr.reload()
+        self._sync_opacity()
+
+    def reset_opacity(self):
+        self.opacity_touched.clear()
+        self._sync_opacity()
+        if paths.OPACITY_LUA.exists():
+            self.window.stage("look:opacity", self._apply_opacity_reset,
+                              "window opacity → the theme's own")
+        else:
+            self.window.unstage("look:opacity")
+
+    def _apply_opacity_reset(self):
+        paths.OPACITY_LUA.unlink(missing_ok=True)
+        hypr.reload()
+        self._sync_opacity()
+
+    def _sync_opacity(self):
+        """Move the sliders to what is in use, leaving any not yet applied."""
+        if not self.read_opacity():
+            return
+        self.syncing = True
+        try:
+            for which, slider in self.opacity_sliders.items():
+                if which not in self.opacity_touched:
+                    slider.set_value(self.opacity[which])
+        finally:
+            self.syncing = False
 
     # ── wallpaper ────────────────────────────────────────────────────────────
     def wallpaper_path(self):

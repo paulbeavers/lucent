@@ -42,6 +42,12 @@ before `settings.lua` exists. That is why the modifier lives in its own
 `keys.lua`, which `keybinds.lua` requires itself. Anything else that has to be
 decided before a module runs needs the same treatment.
 
+**Window opacity is `opacity.lua`, for the same reason and one more.**
+`rules.lua` drops foot's and thunar's own opacity when the file exists, since a
+rule multiplies the global value, and the Input page rewrites `settings.lua`
+from its own values alone, so anything else put there is lost on its next Apply.
+Like `keys.lua` below, it must never be added to `config/`.
+
 **The modifier is a *trio*: `mod`, `alt` and `solo`.** `keybinds.lua` spells
 no modifier literally. Default is `mod=SUPER, alt=ALT, solo=ALT`; picking
 Alt/Option in lucent-config gives `mod=ALT, alt=CTRL, solo="ALT + CTRL"`.
@@ -459,7 +465,7 @@ GNOME's design language and resists being overridden.
   renders for the shell too, watched via a monitor on the *directory* — `theme.sh` moves a temp
   file into place, so a watch on the old inode goes deaf after one switch.
 - It never edits a hand-written config. It owns `monitors.lua`,
-  `hypridle.conf` and `settings.lua`, rewrites them whole and keeps a `.bak`.
+  `hypridle.conf`, `settings.lua`, `keys.lua` and `opacity.lua`, rewrites them whole and keeps a `.bak`.
   Outside the home directory it owns one file,
   `/etc/systemd/logind.conf.d/10-lucent-lid.conf`, written through pkexec.
 - Its own record of choices, `~/.config/lucent/settings.json`, holds only

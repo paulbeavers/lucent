@@ -295,6 +295,37 @@ switch:checked > slider {
   background-color: @crust;
 }
 
+.sc-slider trough {
+  background-color: @surface1;
+  border: none;
+  border-radius: 999px;
+  min-height: 6px;
+}
+
+.sc-slider highlight {
+  background-color: @mauve;
+  border: none;
+  margin: 0;
+  border-radius: 999px;
+  min-height: 6px;
+}
+
+.sc-slider slider {
+  background-color: @text;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 999px;
+  min-width: 16px;
+  min-height: 16px;
+  margin: -5px 0;
+}
+
+.sc-slider value {
+  color: @text;
+  min-width: 40px;
+}
+
 /* ── footer ──────────────────────────────────────────────────────────────── */
 .sc-footer {
   padding: 10px 18px 14px 18px;
