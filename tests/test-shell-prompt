@@ -25,7 +25,9 @@ check() {
 # The prompt in DIR, with the colours and the title taken out.
 raw() { bash --norc -ic 'source "$1"; cd "$2"; __lucent_prompt; printf %s "$__lucent_ps1"' - "$BASHRC" "$1" 2>/dev/null; }
 prompt() { raw "$1" | sed -E $'s/\001[^\002]*\002//g; s/^[^:]*://'; }
-shows() { local got; got="$(prompt "$1")"; [[ $got == "$2 ❯ " ]] || { echo "      got: $got"; false; }; }
+# GitHub runs this as root, whose prompt ends in #.
+end='❯'; [[ $EUID -eq 0 ]] && end='#'
+shows() { local got; got="$(prompt "$1")"; [[ $got == "$2 $end " ]] || { echo "      got: $got"; false; }; }
 
 repo() { git init -q "$T/$1" && echo one > "$T/$1/file" && git -C "$T/$1" add file && git -C "$T/$1" commit -qm one; }
 
