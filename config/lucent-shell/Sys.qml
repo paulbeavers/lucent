@@ -17,6 +17,7 @@ Singleton {
     property int memPercent: 0
     property bool hasTemp: false
     property int tempC: 0
+    readonly property bool tempCritical: hasTemp && tempC >= 82
     property bool hasBattery: false
     property int battery: 0             // percent
     property string batteryStatus: ""   // Charging, Discharging, Full, Not charging

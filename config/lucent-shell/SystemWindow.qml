@@ -10,7 +10,9 @@
 // /proc/stat and /proc/meminfo, sampled every second while it is open and
 // every two while it is not, so it opens on a minute or two of history
 // rather than an empty graph. The CPU figure is the same sum the bar's uses
-// (Sys.qml), and memory is MemTotal less MemAvailable, as there.
+// (Sys.qml), and memory is MemTotal less MemAvailable, as there. The
+// temperature beside the CPU figure is Sys's own, so it always agrees with the
+// bar's; a machine with no CPU sensor, such as a VM, shows none.
 //
 // The network graph is /proc/net/dev, read with the others: bytes in and out
 // per second, summed over the real interfaces. Loopback, containers' and
@@ -392,6 +394,9 @@ PanelWindow {
         property string icon: ""
         property color accent: Theme.c("blue")
         property string figure: ""
+        // A second figure after the first, in its own colour; gone when empty.
+        property string note: ""
+        property color noteColor: accent
         radius: 12
         color: Theme.alpha("mantle", 0.9)
         border.width: 1
@@ -414,6 +419,15 @@ PanelWindow {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideLeft
+            }
+            Text {
+                visible: note !== ""
+                text: note
+                color: noteColor
+                font.family: Theme.font
+                font.pixelSize: 16
+                font.bold: true
+                Layout.leftMargin: 6
             }
         }
         ColumnLayout {
@@ -563,6 +577,8 @@ PanelWindow {
                             icon: "\uf4bc"
                             accent: Theme.c("peach")
                             figure: Math.round(win.cpuNow * 100) + "%"
+                            note: Sys.hasTemp ? Sys.tempC + "°C" : ""
+                            noteColor: Sys.tempCritical ? Theme.c("red") : Theme.c("yellow")
 
                             Graph {
                                 Layout.fillWidth: true
