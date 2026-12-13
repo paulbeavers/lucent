@@ -15,8 +15,7 @@ from ..widgets import Page, Row, button, dropdown, percent_slider
 CURSOR_SIZES = [16, 20, 24, 32, 40, 48, 64]
 FONT_SIZES = [9, 10, 11, 12, 13, 14, 16]
 
-# The least the sliders offer. Below this a window is hard to find, this one
-# included, so there would be no easy way back.
+# The least the sliders offer. Below this a window is hard to find.
 LOWEST_OPACITY = 30
 
 
@@ -98,7 +97,8 @@ def build(window):
                      "Goes back to what the theme sets, where the terminal and "
                      "the file manager have values of their own."))
         page.note("What you choose here is kept when the theme changes and "
-                  "when lucent is updated. Videos and images are always solid.")
+                  "when lucent is updated. Videos, images and this window are "
+                  "always solid.")
     else:
         page.note("No compositor answered, so window opacity is not shown.")
 

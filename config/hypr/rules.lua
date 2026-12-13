@@ -120,6 +120,10 @@ end
 -- opacity rather than multiplying theme.lua's, which would still show through.
 hl.window_rule({ name = "opacity-media", match = { class = "^(mpv|imv)$" }, opacity = "1.0 override 1.0 override" })
 
+-- Nor the settings app: it is where the opacity is set, so it has to stay
+-- readable whatever the sliders say.
+hl.window_rule({ name = "opacity-settings", match = { class = "^(dev\\.lucent\\.config)$" }, opacity = "1.0 override 1.0 override" })
+
 -- ── privacy ─────────────────────────────────────────────────────────────────
 -- Blank these out in screen shares rather than leaking them.
 hl.window_rule({
