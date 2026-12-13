@@ -2315,6 +2315,8 @@ if [[ $DO_CONFIGS -eq 1 ]]; then
         cp -r "$app_src/lucentconfig" "$app_src/lucent-config" "$app_stage/"
         find "$app_stage" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
         chmod 755 "$app_stage/lucent-config"
+        # The release the About page shows.
+        [[ -f $SCRIPT_DIR/RELEASE ]] && cp "$SCRIPT_DIR/RELEASE" "$app_stage/lucentconfig/"
         app_current=0
         if diff -rq "$app_stage" "$app_dst" >/dev/null 2>&1 \
            && [[ "$(readlink /usr/local/bin/lucent-config 2>/dev/null)" == "$app_dst/lucent-config" ]] \
